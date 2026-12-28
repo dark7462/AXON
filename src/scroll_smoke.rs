@@ -30,6 +30,10 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
         cx.update(|w, cx| {
             w.resize(size(px(1660.), px(830.)));
             view.update(cx, |s, cx| {
+                // A maximized window can stay the same size on a small desktop.
+                // Use the sidebar to guarantee two distinct wrapping widths.
+                s.side = 0;
+                s.mini = false;
                 if s.tab().path.is_none() {
                     let mut book = Book::default();
                     book.cells = vec![
@@ -64,7 +68,7 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
                 editor.content_height_f64()
             );
             let width = t.list.viewport_bounds().size.width;
-            assert!(width > px(1000.));
+            assert!(width >= w.viewport_size().width - px(70.));
             assert!(editor.input_bounds().size.width >= width - px(70.));
             assert_eq!(editor.input_bounds().size.height, px(42. * 21.));
             assert_eq!(editor.content_height_f64(), 42. * 21.);
@@ -161,6 +165,10 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
                     .read(cx)
                     .display_map()
                     .display_row_count();
+                view.update(cx, |s, cx| {
+                    s.side = 1;
+                    cx.notify();
+                });
                 w.resize(size(px(950.), px(720.)));
                 rows
             })

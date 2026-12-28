@@ -46,17 +46,16 @@ jobs:
       - name: Exercise native Windows workflows
         shell: bash
         run: |
-          bash -o igncr scripts/smoke-edit.sh
-          bash -o igncr scripts/smoke-plots.sh
-          bash -o igncr scripts/smoke-project.sh
-          bash -o igncr scripts/smoke-git.sh
-          bash -o igncr scripts/smoke-recovery.sh
-          bash -o igncr scripts/smoke-scroll.sh
-          bash -o igncr scripts/smoke-terminal.sh
-          bash -o igncr scripts/smoke-writing.sh
-          bash -o igncr scripts/smoke-ml.sh
-          bash -o igncr scripts/smoke-live.sh
-          bash -o igncr scripts/smoke.sh
+          failed=()
+          for script in scripts/smoke-{edit,plots,project,git,recovery,scroll,terminal,writing,ml,live}.sh scripts/smoke.sh; do
+            echo "::group::$script"
+            bash -o igncr "$script" || failed+=("$script")
+            echo "::endgroup::"
+          done
+          if ((${#failed[@]})); then
+            echo "::error::Failed Windows workflows: ${failed[*]}"
+            exit 1
+          fi
       - name: Check native Windows file and folder pickers
         run: ./scripts/smoke-chooser.ps1
       - name: Build the portable archive and unsigned Windows installer
