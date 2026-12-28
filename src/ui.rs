@@ -955,6 +955,7 @@ impl Render for Axon {
                 && self.prefs.is_none()
                 && !self.envs.open
                 && self.viewer.is_none()
+                && !self.tab().live.open
                 && !self.terminal_focus.is_focused(w)
                 && !self.project.focus.is_focused(w)
             {
@@ -971,6 +972,7 @@ impl Render for Axon {
             && self.prefs.is_none()
             && !self.envs.open
             && self.viewer.is_none()
+            && !self.tab().live.open
         {
             let hit = self.project.pending.take().unwrap();
             self.reveal_match(&hit, w, cx);
@@ -995,6 +997,7 @@ impl Render for Axon {
             && self.prefs.is_none()
             && !self.envs.open
             && self.viewer.is_none()
+            && !self.tab().live.open
             && self.project.menu.is_none()
             && !(self.side == 4 && self.git.reviewing())
             && self.focus.is_focused(w)
@@ -1287,11 +1290,28 @@ impl Render for Axon {
                         }),
                 )
             })
+            .when(available > 390., |r| {
+                let color = t.live.color();
+                r.child(
+                    button(
+                        "Live training",
+                        "activity",
+                        if available > 815. {
+                            "Live training"
+                        } else {
+                            ""
+                        },
+                        color,
+                        cx,
+                    )
+                    .when(t.live.attached(), |b| b.bg(rgba((color << 8) | 28))),
+                )
+            })
             .when(available > 550., |r| {
                 r.child(button(
                     "Plots",
                     "chart-line",
-                    if available > 850. { "Plots" } else { "" },
+                    if available > 880. { "Plots" } else { "" },
                     p.number,
                     cx,
                 ))
@@ -1604,7 +1624,9 @@ impl Render for Axon {
                 r.child(label(
                     format!("●  {}", t.state),
                     match t.state.as_str() {
-                        "Busy" | "Starting" | "Recording" | "Inspecting" => palette().gold,
+                        "Busy" | "Starting" | "Recording" | "Inspecting" | "Training" => {
+                            palette().gold
+                        }
                         "Idle" => palette().green,
                         _ => palette().sub,
                     },
@@ -1685,7 +1707,12 @@ impl Render for Axon {
             .text_color(rgb(palette().text))
             .text_size(px(if carbon { 12. } else { 13. }))
             .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
-                if s.dialog.is_some() || s.prefs.is_some() || s.envs.open || s.viewer.is_some() {
+                if s.dialog.is_some()
+                    || s.prefs.is_some()
+                    || s.envs.open
+                    || s.viewer.is_some()
+                    || s.tab().live.open
+                {
                     return;
                 }
                 for path in &paths.0 {
@@ -1701,6 +1728,7 @@ impl Render for Axon {
                     && s.prefs.is_none()
                     && !s.envs.open
                     && s.viewer.is_none()
+                    && !s.tab().live.open
                     && s.tab()
                         .editors
                         .values()
@@ -1764,6 +1792,7 @@ impl Render for Axon {
             let blocked = self.dialog.is_some()
                 || self.prefs.is_some()
                 || self.viewer.is_some()
+                || self.tab().live.open
                 || self.envs.open
                 || self.project.menu.is_some();
             root = root.child(titlebar::frame(top, self.zen, blocked, w, cx));
@@ -1785,6 +1814,9 @@ impl Render for Axon {
         }
         if self.viewer.is_some() {
             root = root.child(self.plot_panel(w, cx))
+        }
+        if self.tab().live.open {
+            root = root.child(self.live_panel(w, cx))
         }
         if self.envs.open {
             root = root.child(self.env_panel(w, cx))

@@ -235,6 +235,7 @@ pub struct Tab {
     pub times: HashMap<String, f64>,
     pub pid: u64,
     pub lens: Lens,
+    pub live: live::Dashboard,
     pub pending_clear: bool,
     pub displays: HashMap<String, Vec<(String, usize)>>,
     pub stale: HashSet<String>,
@@ -290,6 +291,7 @@ impl Tab {
             running: String::new(),
             times: HashMap::new(),
             pid: 0,
+            live: Default::default(),
             lens: Lens {
                 page: 5,
                 zoom: 1.,
@@ -407,6 +409,7 @@ impl Tab {
             .position(|c| c.key == key && c.kind() == "code");
         let mut changed = false;
         match msg["event"].as_str().unwrap_or("") {
+            "live" => self.live.receive(msg["run"].take()),
             "starting" => self.state = "Starting".into(),
             "ready" => {
                 self.pid = msg["pid"].as_u64().unwrap_or(0);
@@ -418,6 +421,7 @@ impl Tab {
                 self.state = match msg["mode"].as_str() {
                     Some("visualize") => "Recording",
                     Some("inspect") => "Inspecting",
+                    Some("live") => "Training",
                     Some("metrics") => "Tracking",
                     _ => "Busy",
                 }
@@ -497,6 +501,7 @@ impl Tab {
                 self.prompt = Some(msg["prompt"].as_str().unwrap_or("Input").into())
             }
             "reset" | "crash" => {
+                self.live.disconnected(msg["event"] == "reset");
                 self.queue.clear();
                 self.inflight = None;
                 self.pid = 0;
@@ -527,6 +532,7 @@ impl Tab {
                 let record = msg["record"].take();
                 if record["status"] == "ok"
                     && record["mode"] != "normal"
+                    && record["mode"] != "live"
                     && let Some(c) = study
                         .active
                         .captures

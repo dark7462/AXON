@@ -6,6 +6,7 @@ mod git;
 mod harper;
 mod kernel;
 mod language;
+mod live;
 mod math;
 #[cfg(feature = "ui-smoke")]
 mod ml_smoke;
@@ -557,6 +558,7 @@ impl Axon {
                         .find(|t| t.id == id && t.generation == generation)
                     {
                         t.tx = None;
+                        t.live.disconnected(false);
                         t.state = "Offline".into();
                         cx.notify()
                     }
@@ -568,6 +570,12 @@ impl Axon {
         m["v"] = json!(1);
         m["python"] = json!(t.python);
         if m["cmd"] == "run" {
+            if m["mode"] == "live" {
+                m["cell"] = json!(t.current + 1);
+                if self.settings.run_history {
+                    m["live_dir"] = json!(live::folder(t));
+                }
+            }
             if self.settings.run_history {
                 m["history"] = json!(home().join("run-history"));
                 m["notebook"] = json!(t.path);
@@ -713,6 +721,10 @@ fn main() {
                 let view = cx.new(|cx| Axon::new(dir, paths, settings, session, w, cx));
                 if std::env::var_os("AXON_PROFILE_SCROLL").is_some() {
                     scroll_test(view.clone(), w, 0, Instant::now())
+                }
+                #[cfg(feature = "ui-smoke")]
+                if std::env::var_os("AXON_LIVE_TEST").is_some() {
+                    live::smoke(view.clone(), w, cx);
                 }
                 #[cfg(feature = "ui-smoke")]
                 if std::env::var_os("AXON_PLOTS_TEST").is_some() {

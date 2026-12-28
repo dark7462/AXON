@@ -2,6 +2,14 @@
 
 This local development release runs on the tested Arch Linux desktop. It is suitable for evaluating real notebooks on copies of your files. The complete research IDE described in the brief remains unfinished.
 
+## Live training · 2026-12-27
+
+- **Live training** sits between Pre-flight and Plots. **Run & track** executes one selected cell. The chart uses the scalar PyTorch backward target or explicit `axon_live.log` readings, with raw samples, an exponential moving average and a second run aligned by step. Device and host readings cover system activity. Loader wait requires an explicit measurement.
+- `scripts/smoke-live.sh` passed on Linux X11 at 1280×800. Two 80-step runs streamed before completion. The test clicked Run & track, quit AXON during the second run, reopened a temporary notebook in a new process, confirmed step 80, clicked Compare and closed the dashboard with Escape. No kernel started on reopen. Visual review confirmed toolbar placement, both curves per run and Linux DRM utilization and VRAM readings.
+- The real bridge test observed PyTorch backward targets of 4, 1 and 0.25 and the same final parameter as plain PyTorch. Tests covered NaN and infinity alerts, interruption, kernel death, closing both UI pipes before a file write, a simulated 61-second stall and 5,001 steps with sparse validation. The display retains up to 1,024 sampled points per run.
+- `scripts/test.sh` passed with 56 Rust and 95 Python tests. A separate Rust run with the optional Harper server test passed all 57 tests. The locked release build, all-feature Clippy, `scripts/smoke-plots.sh` and `scripts/smoke-edit.sh` passed. The two-process smoke uses the UI smoke build. A separate attempt to drive the release window externally could not interact with a hidden X11 window.
+- Reopened runs are read-only and require a saved path and enabled history. Only an active tracked cell can finish after disconnect. Interactive input, queued cells, notebook output after exit and live kernel reattachment are outside this path. Automatic backward counts can differ from optimizer steps. NVIDIA hardware, distributed workloads and GPU synchronization overhead remain unverified.
+
 ## Application icon · 2026-12-27
 
 - The approved monochrome A matched the 264 px preview with zero differing pixels. Both toolbar layouts displayed the mark in release builds on Linux. The X11 window reported a 128 × 128 icon and class `axon`. Wayland reported app ID `axon`. KDE resolved the SVG and the local launcher opened AXON.

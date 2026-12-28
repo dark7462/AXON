@@ -410,3 +410,128 @@ def test_history_failure_does_not_stop_kernel(kernel, tmp_path):
     events = until()
     assert events[-1]["status"] == "ok"
     assert all(e["event"] != "history" for e in events)
+
+
+def test_live_training(kernel, tmp_path):
+    send, until = kernel
+    send(
+        mode="live",
+        live_dir=str(tmp_path),
+        code="""from axon_live import log
+import time
+log(1., 1.2, epoch=1, total_steps=3)
+time.sleep(.45)
+log(float('nan'), wait_ms=3)
+log(0.5, 0.7)
+print('still running')""",
+    )
+    until("busy")
+    while True:
+        report = until("live")[-1]["run"]
+        if report["points"]:
+            break
+    assert report["status"] == "Running"
+    assert report["points"][0]["train"] == 1
+    assert report["epoch"] == 1 and report["total"] == 3
+    events = until()
+    assert [e["output"]["output_type"] for e in events if e["event"] == "output"] == [
+        "stream"
+    ]
+    report = [e["run"] for e in events if e["event"] == "live"][-1]
+    assert report["status"] == "Completed"
+    assert report["hardware"]["memory"] > 0
+    assert report["wait_ms"] == 3
+    assert report["alert"] == "Training loss is NaN at step 2"
+    assert report["points"][-1]["val"] == 0.7
+    assert json.loads(next(tmp_path.glob("*.json")).read_text()) == report
+    send(
+        mode="live",
+        code="from axon_live import log\nlog(1.,float('inf'))\nraise ValueError('error')",
+    )
+    report = [e["run"] for e in until() if e["event"] == "live"][-1]
+    assert report["status"] == "Failed" and "Inf" in report["alert"]
+
+
+def test_live_backward(kernel):
+    send, until = kernel
+    send(
+        code="""import torch
+def train():
+    p = torch.tensor(2., requires_grad=True)
+    for i in range(3):
+        (p ** 2).backward()
+        with torch.no_grad():
+            p -= p.grad / 4
+        p.grad = None
+    return p.item()
+plain = train()"""
+    )
+    assert until()[-1]["status"] == "ok"
+    send(mode="live", code="assert train() == plain\nval_loss = 1.25")
+    events = until()
+    report = [e["run"] for e in events if e["event"] == "live"][-1]
+    assert report["status"] == "Completed", str(events)[-1500:]
+    assert [p["train"] for p in report["points"]] == [4.0, 1.0, 0.25]
+    assert report["points"][-1]["val"] == 1.25
+    send(code="assert train() == plain")
+    events = until()
+    assert events[-1]["status"] == "ok" and all(e["event"] != "output" for e in events)
+
+
+def test_live_survives_ui_exit(tmp_path):
+    with subprocess.Popen(
+        [sys.executable, "-u", "-I", str(Path(__file__).parents[1] / "bridge.py")],
+        cwd=tmp_path,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        bufsize=0,
+    ) as p:
+        request = dict(
+            cmd="run",
+            key="x",
+            v=1,
+            python=sys.executable,
+            mode="live",
+            live_dir=str(tmp_path),
+            history=str(tmp_path / "history"),
+            code="""from axon_live import log
+import time
+log(2.)
+time.sleep(1.)
+print("detached")
+log(1.)
+open("saved", "w").close()""",
+        )
+        p.stdin.write((json.dumps(request) + "\n").encode())
+        while True:
+            assert select.select([p.stdout], [], [], 30)[0]
+            e = json.loads(p.stdout.readline())
+            assert e["event"] not in ("warning", "crash", "done")
+            if e["event"] == "live" and e["run"]["points"]:
+                assert e["run"]["status"] == "Running"
+                break
+        p.stdin.close()
+        p.stdout.close()
+        assert p.wait(12) == 0
+        report = json.loads(next(tmp_path.glob("*.json")).read_text())
+        assert report["status"] == "Completed"
+        assert report["points"][-1]["train"] == 1.0
+        assert (tmp_path / "saved").exists()
+
+
+def test_live_interrupt_and_crash(kernel):
+    send, until = kernel
+    send(
+        mode="live",
+        code="from axon_live import log\nimport time\nlog(1.)\ntime.sleep(50)",
+    )
+    while not until("live")[-1]["run"]["points"]:
+        pass
+    send("interrupt")
+    assert [e["run"] for e in until() if e["event"] == "live"][-1][
+        "status"
+    ] == "Interrupted"
+    send(mode="live", code="from axon_live import log\nimport os; os._exit(2)")
+    assert [e["run"] for e in until("crash") if e["event"] == "live"][-1][
+        "status"
+    ] == "Crashed"

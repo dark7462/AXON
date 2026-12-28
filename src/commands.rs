@@ -39,6 +39,7 @@ pub const COMMANDS: &[&str] = &[
     "Close tab",
     "Python environment",
     "Plot style",
+    "Live training",
     "Plots",
     "Open plotting example",
     "Open ML example",
@@ -492,6 +493,7 @@ impl Axon {
                         && self.prefs.is_none()
                         && !self.envs.open
                         && self.viewer.is_none()
+                        && !self.tab().live.open
                     {
                         self.action("Edit", w, cx);
                     } else {
@@ -518,6 +520,15 @@ impl Axon {
             }
             cx.stop_propagation();
             cx.notify();
+            return;
+        }
+        if self.tab().live.open {
+            if k == "escape" {
+                self.current().live.open = false;
+                cx.notify();
+            }
+            cx.stop_propagation();
+            w.prevent_default();
             return;
         }
         if self.viewer.is_some() {
@@ -900,7 +911,7 @@ impl Axon {
             self.message = "Queue limit reached (8192 cells)".into();
             return;
         }
-        if mode != "normal" {
+        if !matches!(mode, "normal" | "live") {
             if !self.right && self.settings.theme == theme::CARBON {
                 self.side = 0;
             }
@@ -1005,6 +1016,7 @@ impl Axon {
                     | "Evaluate classification"
                     | "Evaluate probabilities"
                     | "Evaluate regression"
+                    | "Live training"
                     | "Guard training cell"
                     | "Remove pre-flight"
                     | "Audit dataset"
@@ -1254,6 +1266,7 @@ impl Axon {
                 self.persist();
                 cx.quit()
             }
+            "Live training" => self.open_live(w, cx),
             "Plots" => self.open_plot(i, 0, w, cx),
             "Open plotting example" | "Open ML example" => {
                 let ml = cmd == "Open ML example";
@@ -1390,6 +1403,11 @@ impl Axon {
             }
             "Restart" | "Restart and run all" => {
                 let t = self.current();
+                if (t.live.attached() || t.inflight.is_some())
+                    && let Some(tx) = &t.tx
+                {
+                    let _ = tx.try_send(json!({"v":1, "cmd":"restart"}));
+                }
                 t.generation += 1;
                 t.tx = None;
                 t.event(json!({"event":"reset"}));
@@ -1458,6 +1476,7 @@ impl Axon {
                                 && s.prefs.is_none()
                                 && !s.envs.open
                                 && s.viewer.is_none()
+                                && !s.tab().live.open
                                 && !s.terminal_focus.is_focused(w)
                                 && !s.project.focus.is_focused(w)
                                 && !e.focus_handle(cx).is_focused(w)

@@ -3,6 +3,8 @@
 import hashlib
 import json
 import os
+import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -27,7 +29,11 @@ MIME = "application/vnd.axon+json"
 
 
 def emit(event, **fields):
-    print(json.dumps(dict(v=1, event=event, **fields), allow_nan=False), flush=True)
+    try:
+        print(json.dumps(dict(v=1, event=event, **fields), allow_nan=False), flush=True)
+    except BrokenPipeError:
+        # A tracked cell can finish and persist its summary after the UI exits.
+        sys.stdout = open(os.devnull, "w")
 
 
 class Bridge:
@@ -35,6 +41,8 @@ class Bridge:
         self.work = Queue(64)
         self.signals = Queue(16)
         self.dead = threading.Event()
+        self.live = None
+        self.waiting_input = False
         self.km = None
         self.client = None
         self.directory = None
@@ -142,17 +150,19 @@ class Bridge:
                     directory.cleanup()
 
     def signal(self):
-        if self.dead.is_set():
+        if self.dead.is_set() and (self.live is None or self.waiting_input):
             raise SystemExit
         while not self.signals.empty():
             m = self.signals.get_nowait()
             if m["cmd"] == "input":
                 if self.client is not None:
+                    self.waiting_input = False
                     self.client.input(m["text"])
             else:
                 while not self.work.empty():
                     self.work.get_nowait()
                 self.cancel = True
+                self.waiting_input = False
                 if m["cmd"] == "restart":
                     raise InterruptedError
                 if self.km:
@@ -164,6 +174,7 @@ class Bridge:
         if c is None or km is None:
             raise RuntimeError("Kernel is not connected. Run again to restart.")
         internal = key is None
+        self.waiting_input = False
         mid = c.execute(
             code,
             silent=internal,
@@ -180,6 +191,8 @@ class Bridge:
         check = time.monotonic()
         while not idle or reply is None:
             self.signal()
+            if self.live is not None:
+                self.live.tick()
             if time.monotonic() - check > 0.4:
                 check = time.monotonic()
                 if not km.is_alive():
@@ -193,6 +206,7 @@ class Bridge:
             if c.stdin_channel.msg_ready():
                 msg = c.get_stdin_msg()
                 if msg["parent_header"].get("msg_id") == mid:
+                    self.waiting_input = True
                     emit("prompt", key=key, **msg["content"])
             try:
                 msg = c.get_iopub_msg(timeout=0.03)
@@ -203,6 +217,12 @@ class Bridge:
             kind, data = msg["msg_type"], msg["content"]
             if kind == "status" and data["execution_state"] == "idle":
                 idle = True
+            elif (
+                self.live is not None
+                and kind == "display_data"
+                and "application/vnd.axon.live+json" in data["data"]
+            ):
+                self.live.ingest(data["data"]["application/vnd.axon.live+json"])
             elif internal:
                 if kind == "display_data":
                     result = data["data"].get(MIME)
@@ -231,6 +251,56 @@ class Bridge:
                 )
             raise ValueError(reply.get("ename", "") + ": " + reply.get("evalue", ""))
         return result if internal else reply
+
+    def track(self, m):
+        # Load both files before detaching. The Rust worker owns the temporary directory.
+        run = runpy.run_path(str(Path(__file__).with_name("live.py")))["Run"]
+        source = Path(__file__).with_name("live_kernel.py").read_text()
+        manual = bool(
+            re.search(
+                r"(?m)(?:^|;)\s*(?:from\s+axon_live\s+import|import\s+axon_live\b)",
+                m["code"],
+            )
+        )
+        self.live = run(m, emit)
+        status = "Crashed"
+        try:
+            self.execute(
+                "get_ipython()._axon_live=__import__('types').ModuleType('axon_live')\n"
+                f"exec({source!r},vars(get_ipython()._axon_live))\n"
+                f"get_ipython()._axon_live.start(get_ipython(),{manual!r})"
+            )
+            if self.cancel:
+                status = "Interrupted"
+                return {"status": "abort"}
+            reply = self.execute(m["code"], m["key"])
+            if self.cancel or reply.get("ename") == "KeyboardInterrupt":
+                status = "Interrupted"
+            elif reply["status"] == "ok":
+                status = "Completed"
+            else:
+                status = "Failed"
+            return reply
+        except ValueError:
+            status = "Setup failed"
+            raise
+        except (InterruptedError, SystemExit):
+            status = "Interrupted"
+            raise
+        finally:
+            try:
+                if (
+                    status not in ("Crashed", "Setup failed")
+                    and self.km
+                    and self.km.is_alive()
+                    and not (self.waiting_input and self.dead.is_set())
+                ):
+                    self.execute(
+                        "get_ipython()._axon_live.stop(); del get_ipython()._axon_live"
+                    )
+            finally:
+                self.live.tick(status)
+                self.live = None
 
     def lens(self, m):
         if not self.loaded:
@@ -328,7 +398,7 @@ class Bridge:
         )
         mode = (
             record["mode"]
-            if record["mode"] in ("normal", "metrics", "inspect", "visualize")
+            if record["mode"] in ("normal", "metrics", "inspect", "visualize", "live")
             else "run"
         )
         outcome = "ok" if status == "ok" else "failed"
@@ -452,7 +522,7 @@ class Bridge:
         reply = {}
         start = time.perf_counter()
         try:
-            reply = self.execute(m["code"], key)
+            reply = self.track(m) if mode == "live" else self.execute(m["code"], key)
         finally:
             duration = time.perf_counter() - start
             if (

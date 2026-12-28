@@ -17,7 +17,7 @@ cargo run --release -- examples/makemore.ipynb
 
 To use an existing PyTorch environment, run `env AXON_TORCH=skip ./scripts/setup.sh` and select that environment in the status bar. Plain notebooks work without torch. The Lens tests require it.
 
-The other entry points are `cargo run --release`, `./scripts/dev.sh`, `./scripts/build.sh`, and `target/release/axon /path/to/workspace`. Use one path at a time. With no argument AXON restores saved paths from the previous session. Opening a notebook does not run its cells. Treat **Run**, **Visualize**, **Inspect run**, **Track metrics**, **Run dependents** and **Evaluate expression** as local code execution. Run only notebooks and interpreters you trust.
+The other entry points are `cargo run --release`, `./scripts/dev.sh`, `./scripts/build.sh`, and `target/release/axon /path/to/workspace`. Use one path at a time. With no argument AXON restores saved paths from the previous session. Opening a notebook does not run its cells. Treat **Run**, **Run & track**, **Visualize**, **Inspect run**, **Track metrics**, **Run dependents** and **Evaluate expression** as local code execution. Run only notebooks and interpreters you trust.
 
 **Run history is on by default.** Executing notebook cells saves their exact source locally, including any embedded secrets. Use **Toggle run history** in the command palette before executing sensitive code. [Read about what AXON collects](#local-run-history).
 
@@ -112,6 +112,27 @@ The dry run copies the PyTorch module and loss, clones the first 32 rows or fewe
 Pre-flight lists variables from the current kernel. Run your setup cells first. Search a dropdown by name, type or shape, then click a result or use the arrow keys and Enter. Escape closes the dropdown. Leave **IDs** empty to skip verification. Use **Type names** to paste a full set of names or supply a variable outside the first 1,000 public entries. Browsing the lists never runs a model or loss. Hover over the shield on the cell or toolbar for the last result. An amber alert means the check passed with missing gradients. A red cross means the check failed. Open **Neural Lens → Diagnostics → Data** for details.
 
 Choose **Remove pre-flight** to disarm the selected cell. Guards live in the open tab. Restarting the kernel clears registered IDs, so run setup and register the original data again before using an ID guard. Closing the tab clears its guards.
+
+### Live training
+
+Select a training cell and open **Live training** between **Pre-flight** and **Plots**. Opening the dashboard only reads local summaries. **Run & track** executes that cell once in the current kernel, including its Pre-flight guard if configured. Use **Interrupt** to stop it. Escape closes the dashboard while training continues.
+
+AXON counts scalar PyTorch backward calls as steps and plots their targets. Gradient accumulation, scaled losses and multiple backward passes can change what that means. AXON checks notebook globals for a new `val_loss`, `epoch` and `total_steps`. For exact alignment, other frameworks, or a different sampling interval, import the helper in the tracked cell and log directly. This replaces automatic capture for the cell.
+
+```python
+from axon_live import log
+
+# Inside the loop, after computing the losses
+log(loss, val_loss, step=i + 1, epoch=epoch, total_steps=total_steps)
+```
+
+Only the training loss is required. Omit validation or pass `None` between evaluations. Explicit steps must be increasing positive integers. Pass `wait_ms` for measured loader wait. The helper is available during **Run & track**. Reading device scalars can synchronize the GPU.
+
+- The chart shows sampled losses and an exponential moving average with weight 0.2. Click **Raw + EMA** to hide smoothing. Choose a recent run to view it and **+ Compare** on another to overlay both by step. Fast loops and older history are downsampled to at most 1,024 points per run.
+- The first NaN or infinite loss raises a persistent warning. Training continues until you interrupt it or the cell ends. **Stalled** means 60 seconds without a new loss sample. ETA uses average elapsed time per step when a total is available.
+- CPU and RAM cover the whole system. GPU and VRAM show the first supported Linux DRM device or NVIDIA device 0 through `nvidia-smi`. Hardware figures can include unrelated work.
+- With run history enabled, AXON stores dashboard summaries separately in `$AXON_HOME/live-training`, grouped by notebook path. Save before tracking to reopen the latest 12 runs. Pausing history keeps new summaries in memory only.
+- An active tracked cell can finish after AXON closes. Reopen the same notebook to follow its saved measurements read-only. Save checkpoints from your code. Closing AXON drops queued cells, interactive input, later notebook output and access to the old kernel. Ordinary **Run** keeps its existing lifecycle.
 
 ### Local run history
 

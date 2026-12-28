@@ -79,6 +79,8 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 - [x] Check registered sample IDs across shuffles, batches and splits for same-length target permutations.
 - [x] Guard selected cells with a one-batch PyTorch forward and backward check and stop queued runs on failure.
 - [x] Show the last Pre-flight result on guarded cells and the toolbar. Select live kernel variables from searchable, role-specific dropdowns and separate missing gradients from blocking errors.
+- [x] Stream training and validation loss, raw and smoothed curves, step, epoch, ETA, system hardware readings and non-finite alerts. Compare two tracked cells by step and follow local summaries after reopening a notebook.
+- [ ] Add main-metric baselines, learning rate and throughput, per-layer gradient links, run diffs and automatic loader timing. Validate multi-GPU selection and long-running GPU overhead.
 - [x] Save per-cell local execution records with source, Git revision, environment, seed evidence, settings, metrics and dataset fingerprints.
 - [ ] Extend checks to transformed datasets, multiple model inputs and loader-driven training. Measure hashing and copy costs on GPU. Add environment restoration and retention controls.
 - [ ] Distinguish teacher, alternating optimizers, closure steps and evaluation phases with explicit per-phase scopes.
