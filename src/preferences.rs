@@ -99,6 +99,8 @@ fn binding_match(name: &str, keys: &str, query: &str) -> bool {
 pub struct Preferences {
     sample: Entity<EditorState>,
     pub(super) scroll: ScrollHandle,
+    #[cfg(feature = "ui-smoke")]
+    pub(super) appearance_rows: ScrollHandle,
     baseline: Settings,
     original_mini: bool,
     pub(super) page: usize,
@@ -233,6 +235,8 @@ impl Axon {
         self.prefs = Some(Preferences {
             sample,
             scroll: ScrollHandle::new(),
+            #[cfg(feature = "ui-smoke")]
+            appearance_rows: ScrollHandle::new(),
             baseline: self.settings.clone(),
             original_mini: self.mini,
             page: if keymap { 5 } else { 0 },
@@ -608,6 +612,10 @@ impl Axon {
                 "",
                 choose("Icon theme", &cfg.icon_theme, cx),
             ));
+        #[cfg(feature = "ui-smoke")]
+        let controls = controls
+            .id("appearance-rows")
+            .track_scroll(&prefs.appearance_rows);
         let cell = col()
             .relative()
             .flex_none()

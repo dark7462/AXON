@@ -554,16 +554,28 @@ async fn exercise_settings(view: &Entity<Axon>, cx: &mut AsyncWindowContext) {
         ("Nord", 1),
         ("Lime", 2),
         ("Line height", 3),
-        ("Icon theme", 3),
+        ("Icon theme", 5),
         ("AXON", 1),
         ("Close", 0),
         ("Reopen", 0),
-        ("Icon theme", 3),
+        ("Icon theme", 5),
         ("Symbols", 0),
         ("Reset", 0),
         ("Cancel", 2),
         ("Reopen", 0),
     ] {
+        if matches!(target, "Line height" | "Icon theme") {
+            // Shorter windows can clip the bottom rows behind the footer.
+            cx.update(|w, cx| {
+                let prefs = view.read(cx).prefs.as_ref().unwrap();
+                prefs.scroll.scroll_to_top_of_item(3);
+                w.refresh();
+            })
+            .unwrap();
+            cx.background_executor()
+                .timer(Duration::from_millis(200))
+                .await;
+        }
         cx.update(|w, cx| {
             if target == "Reopen" {
                 key("ctrl-,", w, cx);
@@ -586,11 +598,14 @@ async fn exercise_settings(view: &Entity<Axon>, cx: &mut AsyncWindowContext) {
                 }
                 "Line height" | "Icon theme" => {
                     assert!(s.dialog.is_none());
-                    let area = scroll.bounds_for_item(index).unwrap();
-                    // The two columns share the space in a 1 : 1.2 ratio.
-                    let right = area.left() + (area.size.width - px(24.)) / 2.2;
-                    let y = if target == "Line height" { 167. } else { 259. };
-                    point(right - px(16.), area.top() + px(y))
+                    let rows = &s.prefs.as_ref().unwrap().appearance_rows;
+                    let row = rows.bounds_for_item(index).unwrap();
+                    let click = point(row.right() - px(16.), row.center().y);
+                    assert!(
+                        pane.contains(&click),
+                        "{target} at {click:?} outside {pane:?}"
+                    );
+                    click
                 }
                 _ => {
                     let d = s.dialog.as_ref().expect("picker should open");
