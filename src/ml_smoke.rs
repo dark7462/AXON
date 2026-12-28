@@ -9,10 +9,8 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
         cx.update(|w, cx| {
             view.update(cx, |s, cx| {
                 s.action("New", w, cx);
-                let t = s.current();
-                t.book.cells[0] = Cell::new(
-                    "code",
-                    r#"import numpy as np
+                assert_eq!(s.tab().lens.page, 5);
+                let source = r#"import numpy as np
 from sklearn.datasets import load_iris
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -26,34 +24,43 @@ search.fit(X, y)
 model = search.best_estimator_
 pred = model.predict(X)
 binary = (y == 2).astype(int)
-prob = model.predict_proba(X)[:, 2]"#,
-                );
-                t.refresh();
-                t.lens.page = 5;
+prob = model.predict_proba(X)[:, 2]"#;
+                s.editor(w, cx).unwrap().update(cx, |editor, cx| {
+                    editor.replace_all(source, w, cx);
+                });
                 s.right = true;
                 s.side = 0;
+                cx.notify();
+            })
+        })
+        .unwrap();
+        // The unified title is informational. Opening Lens and clicking the
+        // title must leave the detected view active and the kernel offline.
+        cx.background_executor()
+            .timer(Duration::from_millis(500))
+            .await;
+        cx.update(|w, cx| {
+            assert_eq!(view.read(cx).tab().lens.page, 6);
+            let width = f32::from(w.viewport_size().width);
+            let left = width - 8. - view.read(cx).lens_width(width);
+            crate::edit_smoke::click_at(point(px(left + 65.), px(61.)), 1, w, cx);
+        })
+        .unwrap();
+        cx.background_executor()
+            .timer(Duration::from_millis(200))
+            .await;
+        cx.update(|w, cx| {
+            view.update(cx, |s, cx| {
+                let t = s.tab();
+                assert_eq!(t.lens.page, 6);
+                assert!(t.tx.is_none() && t.pid == 0 && t.queue.is_empty());
+                assert!(t.book.cells[0].data["execution_count"].is_null());
+                eprintln!("AXON ML detected before execution");
                 s.action("Run", w, cx);
             })
         })
         .unwrap();
-        // The title switch should round-trip without running the cell again.
-        for expected in [6, 5, 6] {
-            cx.background_executor()
-                .timer(Duration::from_millis(350))
-                .await;
-            cx.update(|w, cx| {
-                let width = f32::from(w.viewport_size().width);
-                let left = width - 8. - view.read(cx).lens_width(width);
-                crate::edit_smoke::click_at(point(px(left + 65.), px(61.)), 1, w, cx);
-            })
-            .unwrap();
-            cx.background_executor()
-                .timer(Duration::from_millis(200))
-                .await;
-            cx.update(|_, cx| assert_eq!(view.read(cx).tab().lens.page, expected))
-                .unwrap();
-        }
-        for stage in 0..9 {
+        for stage in 0..10 {
             let mut ready = false;
             for _ in 0..150 {
                 cx.background_executor()
@@ -82,7 +89,8 @@ prob = model.predict_proba(X)[:, 2]"#,
                             5 => o["matrix"].is_array() && o["cell"].is_null(),
                             6 => o["cell"] == json!([0, 0]) && o["examples"][0]["values"][0] == 5.1,
                             7 => o["threshold"] == 50,
-                            _ => o["metrics"]["RMSE"].is_number(),
+                            8 => o["metrics"]["RMSE"].is_number(),
+                            _ => t.lens.page == 0 && t.lens.object["name"] == "X",
                         }
                     })
                     .unwrap();
@@ -96,13 +104,13 @@ prob = model.predict_proba(X)[:, 2]"#,
                 .timer(Duration::from_millis(1100))
                 .await;
             cx.update(|w, cx| {
-                if matches!(stage, 1 | 5) {
+                if matches!(stage, 1 | 5 | 9) {
                     let width = f32::from(w.viewport_size().width);
                     let left = width - 8. - view.read(cx).lens_width(width);
-                    let (x, y) = if stage == 1 {
-                        (110., 284.)
-                    } else {
-                        (110., 398.)
+                    let (x, y) = match stage {
+                        1 => (110., 284.),
+                        5 => (110., 398.),
+                        _ => (23., 61.), // Back from an explicit Tensor inspection.
                     };
                     crate::edit_smoke::click_at(point(px(left + x), px(y)), 1, w, cx);
                     return;
@@ -124,21 +132,25 @@ prob = model.predict_proba(X)[:, 2]"#,
                             s.action(cmd, w, cx);
                             s.submit(Some(names.into()), w, cx)
                         }
-                        _ => {
-                            s.current().tx = None;
-                            s.action("Open ML example", w, cx);
-                            assert_eq!(s.tab().book.cells.len(), 8);
-                            assert_eq!(s.tab().lens.page, 6);
-                            assert!(s.tab().book.cells.iter().all(|c| c.outputs().is_empty()));
-                        }
+                        _ => s.send(json!({"cmd":"inspect","name":"X"}), cx),
                     }
                 })
             })
             .unwrap();
         }
         cx.background_executor().timer(Duration::from_secs(1)).await;
-        cx.update(|_, cx| {
-            assert!(view.read(cx).tab().tx.is_none());
+        cx.update(|w, cx| {
+            view.update(cx, |s, cx| {
+                assert_eq!(s.tab().lens.page, 6);
+                assert!(s.tab().lens.ml["metrics"]["RMSE"].is_number());
+                assert_eq!(s.tab().book.cells[0].data["execution_count"], 1);
+                s.current().tx = None;
+                s.action("Open ML example", w, cx);
+                assert_eq!(s.tab().book.cells.len(), 8);
+                assert_eq!(s.tab().lens.page, 6);
+                assert!(s.tab().book.cells.iter().all(|c| c.outputs().is_empty()));
+                assert!(s.tab().tx.is_none());
+            });
             eprintln!("AXON ML PASS");
             cx.quit()
         })

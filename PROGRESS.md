@@ -2,6 +2,13 @@
 
 This local development release runs on the tested Arch Linux desktop. It is suitable for evaluating real notebooks on copies of your files. The complete research IDE described in the brief remains unfinished.
 
+## Automatic Lens selection · 2026-12-28
+
+- Lens detects scikit-learn imports and qualified references in Python code cells before execution. Mixed notebooks start with scikit-learn. Other notebooks start on Network. Editing the first or last reference updates the view. Explicit inspections and recordings still open their own results.
+- On Linux X11 at scale 1, `scripts/smoke-ml.sh` verified the editor changed a fresh notebook from Network to scikit-learn with no kernel, queued task or execution count. All ten stages passed, including a return from Tensor to the regression result after a single execution. The bundled ML example opened offline. All 14 stages of `scripts/smoke.sh` passed.
+- `scripts/test.sh` passed 59 Rust tests and 95 Python tests, including real kernels and gradient comparisons with plain PyTorch. A separate run including the optional Harper server passed all 60 Rust tests. The locked release build, all-feature Clippy and the native editor smoke passed. Unit tests covered aliases, mixed imports, source edits, Markdown conversion, undo, redo and kernel reset.
+- Detection uses syntax only. It cannot resolve dynamic imports or distinguish a locally defined object called `sklearn` from the package in a qualified reference. Native checks covered Linux X11 only.
+
 ## Live training · 2026-12-27
 
 - **Live training** sits between Pre-flight and Plots. **Run & track** executes one selected cell. The chart uses the scalar PyTorch backward target or explicit `axon_live.log` readings, with raw samples, an exponential moving average and a second run aligned by step. Device and host readings cover system activity. Loader wait requires an explicit measurement.

@@ -235,6 +235,7 @@ pub struct Tab {
     pub times: HashMap<String, f64>,
     pub pid: u64,
     pub lens: Lens,
+    pub sklearn_cells: HashSet<String>,
     pub live: live::Dashboard,
     pub pending_clear: bool,
     pub displays: HashMap<String, Vec<(String, usize)>>,
@@ -253,7 +254,7 @@ impl Tab {
     ) -> Self {
         let visible = book.visible(&folds.section);
         let list = ListState::new(visible.len(), ListAlignment::Top, px(200.));
-        Self {
+        let mut tab = Self {
             markdown_mode: MarkdownMode::Source,
             document_preview: None,
             id,
@@ -292,6 +293,7 @@ impl Tab {
             times: HashMap::new(),
             pid: 0,
             live: Default::default(),
+            sklearn_cells: HashSet::new(),
             lens: Lens {
                 page: 5,
                 zoom: 1.,
@@ -303,7 +305,9 @@ impl Tab {
             stale: HashSet::new(),
             prompt: None,
             generation: 0,
-        }
+        };
+        tab.refresh_lens_source(None);
+        tab
     }
     pub fn is_markdown(&self) -> bool {
         self.path
@@ -336,6 +340,7 @@ impl Tab {
         a.min(self.current)..(a.max(self.current) + 1).min(self.book.cells.len())
     }
     pub fn refresh(&mut self) {
+        self.refresh_lens_source(None);
         let fresh = self.book.visible(&self.folds.section);
         if self.visible != fresh {
             self.visible = fresh;
@@ -517,7 +522,7 @@ impl Tab {
                         baseline: old.baseline,
                         ..Default::default()
                     },
-                    page: 5,
+                    page: if self.prefers_sklearn() { 6 } else { 5 },
                     zoom: 1.,
                     speed: 2,
                     ..Default::default()

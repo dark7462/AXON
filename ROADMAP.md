@@ -58,10 +58,10 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 - [ ] Support sparse matrices, mixed object columns, multi-output evaluation, richer feature names through transformers and multi-metric search results.
 - [ ] Capture opt-in fit and transform timing, compare fitted experiments and add checks for leakage. Explore tree paths, test-set explanations and clustering metrics.
 
-## 5–8 · Neural Lens
+## 5–8 · Lens
 
 - [x] Add Carbon's compact Code / Lens workspace, dark neutral panels and warm Python syntax. Keep saved preferences and Ayu outlines.
-- [x] Keep Network, Tensor and Diagnostics together. Switch to scikit-learn from the Lens title and return to the previous view.
+- [x] Use one Lens panel. Detect scikit-learn imports and qualified references in code cells before execution, default to Network otherwise and follow edits and kernel resets.
 - [x] Check numerical stability and peak sampled tanh saturation. Exclude untouched parameters from previous cells in the gradient chart.
 - [x] Keep Visualize on Architecture through recording, comparisons and partial failures. Show empty capture guidance and preserve explicit Tensor inspection.
 - [x] Render the recorded forward graph with parallel branches, joins, residual edges, reused layers and output ports. Support pan, zoom, Fit and frame-by-frame forward and backward animation.

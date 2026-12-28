@@ -1200,11 +1200,7 @@ impl Render for Axon {
                             titlebar::button(
                                 "Lens",
                                 "brain-circuit",
-                                if toolbar_width > 820. {
-                                    "Neural Lens"
-                                } else {
-                                    ""
-                                },
+                                if toolbar_width > 820. { "Lens" } else { "" },
                                 p.cyan,
                                 cx,
                             )

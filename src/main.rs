@@ -6,6 +6,7 @@ mod git;
 mod harper;
 mod kernel;
 mod language;
+mod lens_source;
 mod live;
 mod math;
 #[cfg(feature = "ui-smoke")]

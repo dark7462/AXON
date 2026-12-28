@@ -813,6 +813,7 @@ impl Axon {
                         return;
                     }
                     t.book.cells[i].set(&text);
+                    t.refresh_lens_source(Some(i));
                     t.stale.extend(
                         t.book.cells[i..]
                             .iter()
@@ -1282,7 +1283,6 @@ impl Axon {
                         if ml {
                             self.right = true;
                             self.zen = false;
-                            self.current().lens.page = 6;
                         }
                     }
                     Err(e) => self.message = e.to_string(),

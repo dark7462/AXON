@@ -1460,50 +1460,47 @@ impl Axon {
                     .border_b_1()
                     .border_color(rgb(p.border))
                     .flex_none()
+                    .when(sklearn != self.tab().prefers_sklearn(), |r| {
+                        r.child(
+                            hit("lens-back")
+                                .px_1()
+                                .child(icon("chevron-left", p.sub))
+                                .tooltip(|w, cx| {
+                                    component::tooltip::Tooltip::new("Return to default Lens view")
+                                        .build(w, cx)
+                                })
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    let tab = s.current();
+                                    if tab.prefers_sklearn() {
+                                        tab.lens.open_ml();
+                                    } else {
+                                        let l = &mut tab.lens;
+                                        l.page =
+                                            l.before_ml.take().unwrap_or_else(|| l.network_tab());
+                                    }
+                                    cx.notify()
+                                })),
+                        )
+                    })
+                    .child(icon(if sklearn { "boxes" } else { "workflow" }, p.blue))
                     .child(
-                        hit(if sklearn {
-                            "lens-mode-ml"
-                        } else {
-                            "lens-mode-network"
-                        })
-                        .px_0()
-                        .gap_2()
-                        .child(icon(if sklearn { "boxes" } else { "workflow" }, p.blue))
-                        .child(
+                        label("Lens", p.text)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(13.)),
+                    )
+                    .when(width >= 335. || !diagnostics, |r| {
+                        r.child(
                             label(
                                 if sklearn {
                                     "scikit-learn"
                                 } else {
-                                    "Neural Lens"
+                                    "Neural network"
                                 },
-                                p.text,
+                                p.sub,
                             )
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(13.)),
+                            .text_size(px(11.)),
                         )
-                        .child(icon("chevrons-up-down", p.sub).size(px(13.)))
-                        .tooltip(move |w, cx| {
-                            component::tooltip::Tooltip::new(if sklearn {
-                                "Return to Neural Lens"
-                            } else {
-                                "Switch to scikit-learn"
-                            })
-                            .build(w, cx)
-                        })
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            let t = s.current();
-                            let l = &mut t.lens;
-                            if l.page == 6 {
-                                l.page = l.before_ml.take().unwrap_or_else(|| l.network_tab());
-                            } else {
-                                l.open_ml();
-                                if t.pid != 0 && t.state == "Idle" {
-                                    s.send(json!({"cmd":"variables"}), cx);
-                                }
-                            }
-                            cx.notify()
-                        })),
-                    )
+                    })
                     .child(div().flex_1())
                     .when(diagnostics, |r| {
                         r.child(
@@ -1520,7 +1517,7 @@ impl Axon {
                                 component::tooltip::Tooltip::new(if wide {
                                     "Restore width"
                                 } else {
-                                    "Expand Neural Lens"
+                                    "Expand Lens"
                                 })
                                 .build(w, cx)
                             })

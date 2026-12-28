@@ -2,7 +2,7 @@
 
 **Write. Execute. Visualize. Understand.**
 
-AXON is a native Linux notebook editor for Python, NumPy, scikit-learn and PyTorch. It runs a local Jupyter kernel per active notebook. Neural Lens can record a training step, show its tensor operations and play back stored values.
+AXON is a native Linux notebook editor for Python, NumPy, scikit-learn and PyTorch. It runs a local Jupyter kernel per active notebook. Lens can record a training step, show its tensor operations and play back stored values.
 
 This is an early development release. Read [the development report](PROGRESS.md) for the measured limits, compatibility and unfinished features. The [roadmap](ROADMAP.md) tracks follow-up work.
 
@@ -36,7 +36,9 @@ The tested interpreter is CPython 3.13. The bridge uses jupyter_client and the s
 
 ## Explore scikit-learn and NumPy
 
-Press **Ctrl+Shift+P**, choose **Open ML example** and click **Run all**. This opens an unsaved copy of [the classical ML notebook](examples/classical_ml.ipynb). It uses synthetic data and runs locally without PyTorch. To use your own notebook, run your setup and training cells normally, then click the **Neural Lens** title to switch to **scikit-learn**. Click the title again to return to your previous Neural Lens tab.
+**Lens** checks code cells when you open or edit a notebook. It opens the scikit-learn tools when it finds code such as `import sklearn`, `from sklearn import metrics` or `sklearn.metrics`, even if the notebook also imports PyTorch. Other notebooks start on **Network**. Detection runs locally without starting a kernel. Markdown, comments, strings and saved outputs don't affect the choice.
+
+Press **Ctrl+Shift+P**, choose **Open ML example** and click **Run all** to try an unsaved copy of [the classical ML notebook](examples/classical_ml.ipynb). It uses synthetic data and runs locally without PyTorch. In your own notebook, run the setup and training cells to make their variables available.
 
 - **Inspect** or the search icon lists compatible arrays and estimators. With scikit-learn active, click a known variable in code to inspect it. **Ctrl+I** on a model opens ML directly. In the Tensor tab, use **Explore columns in ML** for a NumPy vector or matrix.
 - Choose `X_train`. Page through rows and columns, hover values and check possible shared storage. Profiles use up to 1,024 evenly spaced rows and six columns at a time. Correlations use rows that are finite across those columns. Constant columns have undefined correlations. Outlier counts use the 1.5 × IQR rule. Frequencies show up to eight common categories. In Tensor, non-finite counts for arrays over one million entries also use a sample.
@@ -61,9 +63,9 @@ Enter existing NumPy names separated by spaces or commas. The third name is opti
 
 Other examples cover [manual BatchNorm](examples/batchnorm.ipynb), [bigram counts and plots](examples/bigram.ipynb), [convolutions](examples/cnn.ipynb), and [attention](examples/transformer.ipynb).
 
-## Using Neural Lens
+## Using Lens
 
-The **Carbon** theme has a **Code / Lens** switch in the title bar. Switching to Lens hides the file sidebar to leave room for the editor and inspector. Toggle the sidebar back on with **Ctrl+B**. Expand the inspector with the diagonal arrows, or drag the divider. A saved theme still takes precedence.
+The **Carbon** theme has a **Code / Lens** switch in the title bar. Switching to Lens hides the file sidebar to leave room for the editor and inspector. Toggle the sidebar back on with **Ctrl+B**. Expand the inspector with the diagonal arrows, or drag the divider. A saved theme still takes precedence. Commands such as **Visualize** and **ML inspector** open their results directly. If they take you away from the notebook’s default tools, use the back arrow in the Lens header to return.
 
 - **Network → Architecture** opens the full recorded forward graph. Parallel paths, functional operations and skip connections follow observed tensor dependencies. Each layer call gets a separate column, including calls that share weights. Use **+** and **−** to zoom, drag to pan and choose **Fit** to see every branch. Expand Lens for more space. On narrow windows it expands over the editor.
 - **Play** animates forward execution and then the observed backward traversal. The arrows jump to each pass. Pause, scrub or click a layer to inspect its inputs, outputs, direct parameters and available **Gradients**. Shared input and parameter gradients include all uses of the tensor in that backward call. The recorder saves the first gradient observed for each output. An absent gradient is different from a gradient of zero.
@@ -93,7 +95,7 @@ criterion = torch.nn.CrossEntropyLoss()
 optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
 ```
 
-1. Open **Neural Lens → Diagnostics → Data → Register** and enter `X y ids`. Register trusted data before shuffling. Each integer ID must be unique. AXON keeps one reference in kernel memory using feature and label digests. A successful new registration replaces it.
+1. Open **Lens → Diagnostics → Data → Register** and enter `X y ids`. Register trusted data before shuffling. Each integer ID must be unique. AXON keeps one reference in kernel memory using feature and label digests. A successful new registration replaces it.
 2. In a second cell, run `order = torch.randperm(len(X))` and `xb, yb, ib = X[order], y[order], ids[order]`. Use **Audit dataset** with `xb yb ib`. For two splits use `X_train y_train ids_train X_val y_val ids_val`. A joint shuffle should pass. Try `yb = yb.roll(1)` and repeat the audit to see mismatched labels. Rerun the second cell to restore alignment.
 3. Put the code below in a third cell. Select it and choose **Pre-flight** in the toolbar or **Guard training cell** in the command palette. Select `model` for **Model**, `criterion` for **Loss**, `xb` for **Inputs**, `yb` for **Labels** and `ib` for **IDs**. Choose **Check & guard** to test the batch. Click **Run** to train. The check repeats before each execution of this cell, including **Run all** and **Visualize**. A failure stops the queue and preserves the previous cell output.
 
@@ -109,7 +111,7 @@ The guard accepts existing names only. Omit the fifth name to skip the ID check.
 
 The dry run copies the PyTorch module and loss, clones the first 32 rows or fewer, and runs one forward and backward pass. It checks finite inputs, outputs, scalar loss and gradients. It reports unused trainable parameters and stops if no gradient reaches the model. It restores Python, NumPy and PyTorch default random generators and never calls the optimizer. Allow memory for the copies. Use trusted code only. Custom forwards, hooks and losses can have external side effects. The check covers the specified call `criterion(model(xb), yb)`. A cell that loads other data or changes the model later can still fail.
 
-Pre-flight lists variables from the current kernel. Run your setup cells first. Search a dropdown by name, type or shape, then click a result or use the arrow keys and Enter. Escape closes the dropdown. Leave **IDs** empty to skip verification. Use **Type names** to paste a full set of names or supply a variable outside the first 1,000 public entries. Browsing the lists never runs a model or loss. Hover over the shield on the cell or toolbar for the last result. An amber alert means the check passed with missing gradients. A red cross means the check failed. Open **Neural Lens → Diagnostics → Data** for details.
+Pre-flight lists variables from the current kernel. Run your setup cells first. Search a dropdown by name, type or shape, then click a result or use the arrow keys and Enter. Escape closes the dropdown. Leave **IDs** empty to skip verification. Use **Type names** to paste a full set of names or supply a variable outside the first 1,000 public entries. Browsing the lists never runs a model or loss. Hover over the shield on the cell or toolbar for the last result. An amber alert means the check passed with missing gradients. A red cross means the check failed. Open **Lens → Diagnostics → Data** for details.
 
 Choose **Remove pre-flight** to disarm the selected cell. Guards live in the open tab. Restarting the kernel clears registered IDs, so run setup and register the original data again before using an ID guard. Closing the tab clears its guards.
 
@@ -147,7 +149,7 @@ Only the training loss is required. Omit validation or pass `None` between evalu
 
 Run model and optimizer setup normally. Choose **Visualize** on a short training cell. **Overview** lists evidence from loss operations, backward targets and optimizer steps. It can flag disagreement between a classification loss and a softmax on the same scores. An unrelated softmax on a separate branch does not establish a mismatch.
 
-Open **Neural Lens → Diagnostics → Intent**. Choose **Minimize** or **Maximize** beside a recorded, named backward target, or enter the expectations below. Names refer to public variables in the current kernel. Clear a field by submitting it empty. Use **Visualize** again to check the new expectations.
+Open **Lens → Diagnostics → Intent**. Choose **Minimize** or **Maximize** beside a recorded, named backward target, or enter the expectations below. Names refer to public variables in the current kernel. Clear a field by submitting it empty. Use **Visualize** again to check the new expectations.
 
 | Field | Example | What Lens checks |
 | --- | --- | --- |

@@ -25,9 +25,9 @@ const PAGES: [(&str, &str, &str); 6] = [
         "default shell sessions scrollback history height panel",
     ),
     (
-        "Neural Lens",
+        "Lens",
         "waypoints",
-        "recording memory events limit snapshot budget operations",
+        "neural network recording memory events limit snapshot budget operations",
     ),
     ("Keymap", "keyboard", "keyboard shortcuts keybindings"),
 ];
