@@ -79,7 +79,11 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
         view.update(cx, |s, cx| {
             assert_eq!(s.side, 4);
             let r = s.git.repo.as_ref().unwrap();
-            assert_eq!(r.root, dir);
+            #[cfg(windows)]
+            let expected = dunce::canonicalize(&dir).unwrap();
+            #[cfg(not(windows))]
+            let expected = dir.clone();
+            assert_eq!(r.root, expected);
             assert_eq!(
                 (r.branches.len(), r.commits.len(), r.staged(), r.unstaged()),
                 (3, 3, 1, 2)
@@ -169,7 +173,7 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
     cx.update(|w, cx| {
         view.update(cx, |s, cx| {
             let (book, data) = read_book(&path).unwrap();
-            s.add(book, Some(path.clone()), Some(data));
+            s.add(book, Some(path.canonicalize().unwrap()), Some(data));
             s.current().dirty = true;
             let branch = s
                 .git

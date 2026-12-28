@@ -4,7 +4,7 @@ use super::*;
 use anyhow::{Context as _, Result, ensure};
 use std::{
     io::{BufRead, BufReader, Write},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::mpsc,
 };
 
@@ -15,12 +15,19 @@ fn executable() -> PathBuf {
     if let Ok(exe) = std::env::current_exe()
         && let Some(bin) = exe.parent()
     {
-        let bundled = bin.join("../lib/axon/harper-ls");
+        let name = if cfg!(windows) {
+            "harper-ls.exe"
+        } else {
+            "harper-ls"
+        };
+        let bundled = bin.join("../lib/axon").join(name);
         if bundled.is_file() {
             return bundled;
         }
         if bin.ends_with("target/debug") || bin.ends_with("target/release") || cfg!(test) {
-            let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/tools/harper-ls");
+            let dev = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/tools")
+                .join(name);
             if dev.is_file() {
                 return dev;
             }
@@ -65,13 +72,17 @@ impl Drop for Server {
 impl Server {
     pub fn start() -> Result<Self> {
         let folder = tempfile::tempdir()?;
-        let mut child = Command::new(executable())
+        let mut child = crate::kernel::background_command(executable())
             .arg("--stdio")
             .current_dir(folder.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
-            .context("Harper unavailable • Run scripts/setup-harper.sh or set AXON_HARPER_LS")?;
+            .context(if cfg!(windows) {
+                "Harper unavailable • Run scripts/setup-windows.ps1 or set AXON_HARPER_LS"
+            } else {
+                "Harper unavailable • Run scripts/setup-harper.sh or set AXON_HARPER_LS"
+            })?;
         let mut reader = BufReader::new(child.stdout.take().unwrap());
         let (tx, messages) = mpsc::sync_channel(16);
         std::thread::spawn(move || {
@@ -144,6 +155,15 @@ impl Server {
         // Harper publishes unversioned diagnostics. A unique URI per snapshot
         // prevents delayed results for an older edit from crossing documents.
         self.serial += 1;
+        #[cfg(windows)]
+        let uri = url::Url::from_file_path(
+            self.folder
+                .path()
+                .join(format!("draft-{}.{}", self.serial, language)),
+        )
+        .map_err(|_| anyhow::anyhow!("Invalid Harper document path"))?
+        .to_string();
+        #[cfg(not(windows))]
         let uri = format!(
             "file://{}/draft-{}.{}",
             self.folder.path().display(),

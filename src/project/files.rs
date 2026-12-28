@@ -6,6 +6,8 @@ use rustix::fs::{CWD, RenameFlags, renameat_with};
 
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub(crate) use windows::document_path;
 
 pub fn notebook(path: &Path) -> bool {
     path.extension()
@@ -85,6 +87,7 @@ pub fn child(parent: &Path, name: &str) -> anyhow::Result<PathBuf> {
             && name != "."
             && name != ".."
             && !name.contains('/')
+            && !(cfg!(windows) && name.contains(['\\', ':']))
             && !name.chars().any(char::is_control),
         "Enter a single file or folder name"
     );
@@ -216,6 +219,17 @@ pub fn visible(roots: Vec<PathBuf>, expanded: HashSet<PathBuf>, hidden: bool) ->
 #[cfg(test)]
 mod tests {
     use super::{child, copy, create, fs, read_document, relocate, text_bytes, visible};
+    #[cfg(windows)]
+    #[test]
+    fn picker_and_explorer_share_a_document_key() {
+        let root = std::path::PathBuf::from(r"\\?\C:\café");
+        let roots = [root.clone()];
+        let file = root.join("demo.ipynb");
+        let picker = std::path::PathBuf::from(r"C:\café\demo.ipynb");
+        assert_eq!(super::document_path(picker, &roots).unwrap(), file);
+        assert_eq!(super::document_path(file.clone(), &roots).unwrap(), file);
+    }
+
     #[test]
     fn tree_and_safe_operations() {
         let tmp = tempfile::tempdir().unwrap();
@@ -227,6 +241,10 @@ mod tests {
         assert!(read_document(&book).is_ok());
         assert!(create(&book, false).is_err());
         assert!(child(&dir, "../outside").is_err());
+        #[cfg(windows)]
+        for name in [r"..\outside", r"C:\elsewhere", "file.txt:stream"] {
+            assert!(child(&dir, name).is_err());
+        }
         fs::write(dir.join(".secret"), "skip").unwrap();
         fs::write(root.join("train.py"), "loss = 7\r\n").unwrap();
         let rows = visible(

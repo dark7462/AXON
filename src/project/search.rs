@@ -102,7 +102,7 @@ fn scan(roots: &[PathBuf], hidden: bool, mut visit: impl FnMut(PathBuf, String) 
             #[cfg(windows)]
             let rel: std::borrow::Cow<'_, str> = std::borrow::Cow::Owned(rel.replace('\\', "/"));
             let label = if roots.len() > 1 {
-                format!("{}/{rel}", root.display())
+                format!("{}/{rel}", ui::display_path(root))
             } else {
                 rel.into_owned()
             };

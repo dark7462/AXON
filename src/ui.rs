@@ -2,6 +2,36 @@ pub(crate) mod preflight;
 use super::*;
 pub use theme::palette;
 
+/// Keep the original path for filesystem operations and session keys.
+pub fn display_path(path: &Path) -> String {
+    #[cfg(windows)]
+    let path = dunce::simplified(path);
+    path.display().to_string()
+}
+
+#[cfg(all(windows, test))]
+mod path_tests {
+    use super::{Path, display_path};
+
+    #[test]
+    fn windows_path_labels() {
+        assert_eq!(
+            display_path(Path::new(r"\\?\C:\café\demo.ipynb")),
+            r"C:\café\demo.ipynb"
+        );
+        for path in [
+            r"src\main.rs",
+            r"\\server\share\demo",
+            r"\\?\C:\name.",
+            r"\\.\pipe\axon",
+        ] {
+            assert_eq!(display_path(Path::new(path)), path);
+        }
+        let long = format!(r"\\?\C:\{}", "folder\\".repeat(40));
+        assert_eq!(display_path(Path::new(&long)), long);
+    }
+}
+
 const LOGO: &[u8] = include_bytes!("../assets/axon.svg");
 
 fn logo() -> Img {
@@ -1390,10 +1420,7 @@ impl Render for Axon {
                         .child(button("Reveal active file", "locate", "", p.sub, cx))
                         .child(
                             label(
-                                path.strip_prefix(&self.dir)
-                                    .unwrap_or(path)
-                                    .display()
-                                    .to_string(),
+                                display_path(path.strip_prefix(&self.dir).unwrap_or(path)),
                                 p.sub,
                             )
                             .flex_1()
@@ -1435,6 +1462,34 @@ impl Render for Axon {
                 center = center.child(tools)
             }
         }
+        #[cfg(windows)]
+        if !self.zen
+            && !t.is_text()
+            && t.path.is_none()
+            && t.book.cells.len() == 1
+            && t.book.cells[0].kind() == "code"
+            && t.book.cells[0].source().is_empty()
+        {
+            center = center.child(
+                row()
+                    .px_3()
+                    .py_1()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(button(
+                        "Get started",
+                        "book-open",
+                        "Get started",
+                        p.accent,
+                        cx,
+                    ))
+                    .child(button("Open", "file", "Open", p.text, cx))
+                    .when(!compact, |r| {
+                        r.child(label("Type below and press Ctrl+Enter to run", p.sub))
+                    }),
+            );
+        }
+        #[cfg(not(windows))]
         if !carbon
             && t.path.is_none()
             && t.book.cells.len() == 1
@@ -1888,7 +1943,7 @@ impl Render for Axon {
                             )),
                     )
                     .when_some(self.project.active_prompt.as_ref(), |r, path| {
-                        r.child(label(path.display().to_string(), p.sub).truncate())
+                        r.child(label(display_path(path), p.sub).truncate())
                     })
                     .when_some(d.comparison.as_ref(), |r, data| {
                         let mut preview = col().id("source-comparison")
@@ -1992,8 +2047,14 @@ impl Render for Axon {
                         item = item.child(icon("check", p.accent))
                     }
                 } else {
+                    let title = match d.kind.as_str() {
+                        "Recent" | "Recent folders" | "Git repositories" => {
+                            display_path(Path::new(&value))
+                        }
+                        _ => value.clone(),
+                    };
                     item = item
-                        .child(div().flex_1().truncate().child(value.clone()))
+                        .child(div().flex_1().truncate().child(title))
                         .when(d.kind == "Font family", |r| {
                             r.child(label("Aa 123  =>", p.sub).font_family(value.clone()))
                         });
@@ -2013,7 +2074,11 @@ impl Render for Axon {
                     .justify_center()
                     .items_start()
                     .pt(px(62.))
-                    .child(dialog),
+                    .when(
+                        titlebar::windows_ui() && !matches!(d.kind.as_str(), "Input" | "Password"),
+                        |bg| bg.child(titlebar::dismiss_layer("dialog-dismiss")),
+                    )
+                    .child(dialog.when(titlebar::windows_ui(), |p| p.occlude())),
             )
         }
         root

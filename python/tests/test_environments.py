@@ -8,31 +8,40 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).parents[1] / "environments.py"
+BIN = "Scripts" if os.name == "nt" else "bin"
+PYTHON = "python.exe" if os.name == "nt" else "python"
+
+
+def venv_python(root):
+    return root / BIN / PYTHON
 
 
 def call(root, action, value="", python=sys.executable, uv=True):
     return json.loads(
         subprocess.check_output(
-            [sys.executable, "-I", str(SCRIPT)],
+            [sys.executable, "-X", "utf8", "-I", str(SCRIPT)],
             cwd=root,
             input=json.dumps(
-                dict(action=action, python=str(python), value=value, uv=uv)
+                dict(action=action, python=str(python), value=value, uv=uv),
+                ensure_ascii=False,
             ).encode(),
         )
     )
 
 
 def test_read_only_discovery(tmp_path):
-    fake = tmp_path / ".venv/bin/python"
+    root = tmp_path / "café"
+    root.mkdir()
+    fake = venv_python(root / ".venv")
     fake.parent.mkdir(parents=True)
     fake.write_text("#!/bin/sh\ntouch leaked\n")
     fake.chmod(0o755)
-    assert str(fake) in call(tmp_path, "scan")["choices"]
-    assert not (tmp_path / "leaked").exists()
-    assert not call(tmp_path, "check")["writable"]
-    assert "error" in call(tmp_path, "install", "numpy")
-    assert "error" in call(tmp_path, "create", "../unsafe")
-    assert "error" in call(tmp_path, "create", ".venv")
+    assert str(fake) in call(root, "scan")["choices"]
+    assert not (root / "leaked").exists()
+    assert not call(root, "check")["writable"]
+    assert "error" in call(root, "install", "numpy")
+    assert "error" in call(root, "create", "../unsafe")
+    assert "error" in call(root, "create", ".venv")
     assert fake.read_text().startswith("#!/bin/sh")
 
 
@@ -40,7 +49,7 @@ def test_read_only_discovery(tmp_path):
 def test_venv(tmp_path, use_uv):
     if use_uv and not shutil.which("uv"):
         pytest.skip("uv unavailable")
-    python = tmp_path / ".venv/bin/python"
+    python = venv_python(tmp_path / ".venv")
     command = (
         ["uv", "venv", "--no-project", "--python", sys.executable]
         if use_uv

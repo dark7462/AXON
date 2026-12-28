@@ -31,6 +31,8 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
             })
             .unwrap();
         }
+        #[cfg(windows)]
+        let mut kernel = None;
         for stage in 0..14 {
             let mut passed = false;
             for _ in 0..160 {
@@ -160,7 +162,7 @@ with torch.no_grad():
                                     .iter()
                                     .any(|o| o["data"]["image/png"].is_string())
                             );
-                            let status = std::process::Command::new(kernel::bridge_python())
+                            let status = kernel::python_command(kernel::bridge_python())
                                 .args([
                                     "-I",
                                     "-c",
@@ -174,7 +176,7 @@ with torch.no_grad():
                                 .unwrap();
                             assert!(status.success());
                             if let Some(python) = std::env::var_os("AXON_JUPYTER_TEST_PYTHON") {
-                                let status = std::process::Command::new(python)
+                                let status = kernel::python_command(python)
                                     .args(["-I", "-c", include_str!("../scripts/reopen.py")])
                                     .arg(&path)
                                     .status()
@@ -252,6 +254,16 @@ head = torch.nn.Linear(12, 2)"#));
                         }
                         _ => {
                             assert_eq!(t.shape_errors[&t.book.cells[t.current].key][0].range.start.line,2);
+                            #[cfg(windows)]
+                            {
+                                use std::os::windows::io::{FromRawHandle, OwnedHandle};
+                                use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
+                                // Hold the exact kernel object across shutdown, even if Windows reuses its PID.
+                                let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, t.pid.try_into().unwrap()) };
+                                assert!(!handle.is_null(), "OpenProcess: {}", std::io::Error::last_os_error());
+                                // SAFETY: OpenProcess returned a new handle owned by this test.
+                                kernel = Some(unsafe { OwnedHandle::from_raw_handle(handle) });
+                            }
                             t.tx = None;
                         }
                     }
@@ -422,7 +434,17 @@ torch.allclose(a, b)"#));
             }
         }
         cx.background_executor().timer(Duration::from_secs(2)).await;
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::WaitForSingleObject};
+            let kernel = kernel.unwrap();
+            // SAFETY: kernel holds the process handle for the entire nonblocking check.
+            assert_eq!(unsafe { WaitForSingleObject(kernel.as_raw_handle(), 0) }, WAIT_OBJECT_0, "kernel still alive");
+        }
+        #[cfg(not(windows))]
         let pid = cx.update(|_, cx| view.read(cx).tab().pid).unwrap();
+        #[cfg(not(windows))]
         assert!(
             !PathBuf::from(format!("/proc/{pid}")).exists(),
             "kernel still alive"

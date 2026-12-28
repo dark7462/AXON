@@ -885,7 +885,8 @@ impl Axon {
                             r.child(label("No folders open", p.sub).pt_3())
                         })
                         .children(self.project.roots.iter().map(|root| {
-                            label(root.display().to_string(), p.text).pt_3().truncate()
+                            let title = ui::display_path(root);
+                            label(title, p.text).pt_3().truncate()
                         }));
                 }
                 3 => {
@@ -1077,7 +1078,19 @@ impl Axon {
             .flex()
             .items_center()
             .justify_center()
-            .child(modal)
+            .when(titlebar::windows_ui(), |bg| {
+                bg.child(
+                    div()
+                        .id("settings-dismiss")
+                        .absolute()
+                        .inset_0()
+                        .on_click(cx.listener(|s, _, w, cx| {
+                            cx.stop_propagation();
+                            s.finish_settings("OK", w, cx);
+                        })),
+                )
+            })
+            .child(modal.when(titlebar::windows_ui(), |p| p.occlude()))
             .into_any_element()
     }
 }

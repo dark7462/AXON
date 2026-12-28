@@ -445,7 +445,7 @@ impl Axon {
                         data.into_bytes()
                     };
                     axon_notebook::create_new(&p, &bytes)?;
-                    Ok::<_, anyhow::Error>(format!("Saved {}", p.display()))
+                    Ok::<_, anyhow::Error>(format!("Saved {}", ui::display_path(&p)))
                 })
                 .await;
             let _ = weak.update(cx, |s, cx| {

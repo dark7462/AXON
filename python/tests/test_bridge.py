@@ -1,17 +1,38 @@
 import json
-import select
 import subprocess
 import sys
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 import psutil
 import pytest
 
 
+@contextmanager
+def bridge_timeout(process):
+    # Windows select() cannot wait on pipes. Leave the reader on this thread
+    # so tests can also close stdout partway through a tracked cell.
+    timer = threading.Timer(40, process.kill)
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
+        timer.join()
+
+
 @pytest.fixture
 def kernel(tmp_path):
     p = subprocess.Popen(
-        [sys.executable, "-u", "-I", str(Path(__file__).parents[1] / "bridge.py")],
+        [
+            sys.executable,
+            "-X",
+            "utf8",
+            "-u",
+            "-I",
+            str(Path(__file__).parents[1] / "bridge.py"),
+        ],
         cwd=tmp_path,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -22,7 +43,15 @@ def kernel(tmp_path):
         p.stdin.write(
             (
                 json.dumps(
-                    dict(cmd=cmd, code=code, key="x", v=1, python=sys.executable, **kw)
+                    dict(
+                        cmd=cmd,
+                        code=code,
+                        key="x",
+                        v=1,
+                        python=sys.executable,
+                        **kw,
+                    ),
+                    ensure_ascii=False,
                 )
                 + "\n"
             ).encode()
@@ -32,8 +61,10 @@ def kernel(tmp_path):
     def until(event="done"):
         out = []
         while True:
-            assert select.select([p.stdout], [], [], 40)[0], out
-            item = json.loads(p.stdout.readline())
+            with bridge_timeout(p):
+                line = p.stdout.readline()
+            assert line, out
+            item = json.loads(line)
             out.append(item)
             if item["event"] == event:
                 return out
@@ -77,6 +108,27 @@ def test_real(kernel):
     assert not psutil.pid_exists(pid)
     send(code="2+2")
     assert until()[-1]["status"] == "ok"
+
+
+def test_unicode_stdio(kernel):
+    send, until = kernel
+    send(code="π = 'café 漢字'; print(π)")
+    texts = [e["output"]["text"] for e in until() if e.get("event") == "output"]
+    assert any("café 漢字" in text for text in texts)
+
+
+def test_selected_environment_reaches_kernel(kernel):
+    send, until = kernel
+    send(
+        code=f"""import os, sys
+assert os.path.samefile(sys.prefix, {sys.prefix!r}), sys.prefix
+assert os.path.samefile(sys.executable, {sys.executable!r}), sys.executable
+assert os.path.samefile(os.environ["VIRTUAL_ENV"], sys.prefix)
+assert os.path.samefile(os.environ["PATH"].split(os.pathsep)[0], os.path.dirname(sys.executable))
+"""
+    )
+    events = until()
+    assert events[-1]["status"] == "ok", events
 
 
 def test_lens(kernel):
@@ -480,7 +532,14 @@ plain = train()"""
 
 def test_live_survives_ui_exit(tmp_path):
     with subprocess.Popen(
-        [sys.executable, "-u", "-I", str(Path(__file__).parents[1] / "bridge.py")],
+        [
+            sys.executable,
+            "-X",
+            "utf8",
+            "-u",
+            "-I",
+            str(Path(__file__).parents[1] / "bridge.py"),
+        ],
         cwd=tmp_path,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -504,8 +563,8 @@ open("saved", "w").close()""",
         )
         p.stdin.write((json.dumps(request) + "\n").encode())
         while True:
-            assert select.select([p.stdout], [], [], 30)[0]
-            e = json.loads(p.stdout.readline())
+            with bridge_timeout(p):
+                e = json.loads(p.stdout.readline())
             assert e["event"] not in ("warning", "crash", "done")
             if e["event"] == "live" and e["run"]["points"]:
                 assert e["run"]["status"] == "Running"

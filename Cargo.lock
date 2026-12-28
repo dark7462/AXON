@@ -652,6 +652,7 @@ dependencies = [
  "async-channel",
  "axon-notebook",
  "base64 0.22.1",
+ "dunce",
  "embed-resource",
  "gpui-kit",
  "image",
@@ -671,6 +672,7 @@ dependencies = [
  "tracing-subscriber",
  "tree-sitter",
  "tree-sitter-python",
+ "url",
  "uuid",
  "windows-sys 0.61.2",
 ]

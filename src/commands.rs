@@ -1,6 +1,8 @@
 use super::*;
 pub const COMMANDS: &[&str] = &[
     "New",
+    #[cfg(windows)]
+    "Get started",
     "Open",
     "Open folder",
     "Add folder to workspace",
@@ -277,7 +279,7 @@ impl Axon {
                 if matches!(
                     d.kind.as_str(),
                     "Open" | "Python environment" | "Terminal shell"
-                ) && raw.starts_with('/')
+                ) && Path::new(&raw).is_absolute()
                     && Path::new(&raw).exists()
                 {
                     None
@@ -291,6 +293,37 @@ impl Axon {
             self.current().editing = false;
         }
         match kind {
+            #[cfg(windows)]
+            "Get started" if d.options.contains(&value) => {
+                let (intro, code) = match value.as_str() {
+                    "Python basics" => (
+                        "Change the name and run the next cell.",
+                        "name = 'Ada'\nprint(f'Hello, {name}!')",
+                    ),
+                    "Explore data" => (
+                        "Add a score to the list. How does the mean change?",
+                        "scores = [72, 84, 90]\nprint('Mean:', sum(scores) / len(scores))",
+                    ),
+                    "Draw a plot" => (
+                        "Requires Matplotlib. Try changing the heights.",
+                        "import matplotlib.pyplot as plt\nplt.bar(['A', 'B', 'C'], [3, 7, 5])\nplt.show()",
+                    ),
+                    _ => return self.action(&value, w, cx),
+                };
+                let mut book = Book::default();
+                book.cells = vec![
+                    Cell::new(
+                        "markdown",
+                        &format!(
+                            "# {value}\n\n{intro}\n\nSelect the code cell and press Ctrl+Enter. Use Ctrl+S to save a copy."
+                        ),
+                    ),
+                    Cell::new("code", code),
+                ];
+                self.add(book, None, None);
+                self.dirty(self.active, cx);
+                self.focus.focus(w, cx);
+            }
             k if k.starts_with("Git ")
                 && (k == "Git create branch" || d.options.contains(&value)) =>
             {
@@ -604,7 +637,7 @@ impl Axon {
                 "r" => self.action("Reveal active file", w, cx),
                 "p" => {
                     if let Some(path) = self.tab().path.clone() {
-                        cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string()))
+                        cx.write_to_clipboard(ClipboardItem::new_string(ui::display_path(&path)))
                     }
                 }
                 "s" => self.action("Save all", w, cx),
@@ -1085,6 +1118,31 @@ impl Axon {
             | "Terminal actions"
             | "Select all terminal text"
             | "Paste terminal" => self.terminal_action(cmd, w, cx),
+            #[cfg(windows)]
+            "Get started" => {
+                self.message = if kernel::bridge_python().is_file() {
+                    "Choose a lesson or select a Python environment.".into()
+                } else {
+                    "Run AXON Setup.exe for this Windows account, or Setup AXON.cmd for the ZIP."
+                        .into()
+                };
+                self.prompt(
+                    cmd,
+                    [
+                        "Python basics",
+                        "Explore data",
+                        "Draw a plot",
+                        "Open",
+                        "Python environment",
+                    ]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+                    "",
+                    w,
+                    cx,
+                )
+            }
             "New" => {
                 self.focus.focus(w, cx);
                 self.add(Book::default(), None, None)
@@ -1231,6 +1289,21 @@ impl Axon {
                 self.prompt(cmd, vec![], &self.settings.cell_radius.to_string(), w, cx)
             }
             "Terminal shell" => {
+                #[cfg(windows)]
+                let mut shells: Vec<String> = [
+                    ("SystemRoot", r"System32\cmd.exe"),
+                    (
+                        "SystemRoot",
+                        r"System32\WindowsPowerShell\v1.0\powershell.exe",
+                    ),
+                    ("ProgramFiles", r"PowerShell\7\pwsh.exe"),
+                ]
+                .into_iter()
+                .filter_map(|(key, name)| Some(PathBuf::from(std::env::var_os(key)?).join(name)))
+                .filter(|path| path.is_file())
+                .map(|path| ui::display_path(&path))
+                .collect();
+                #[cfg(not(windows))]
                 let mut shells: Vec<String> = fs::read_to_string("/etc/shells")
                     .unwrap_or_default()
                     .lines()

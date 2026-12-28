@@ -7,7 +7,7 @@ use std::{
     mem,
     os::windows::ffi::OsStrExt,
     os::windows::io::FromRawHandle,
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
     ptr,
 };
 use windows_sys::{
@@ -198,6 +198,42 @@ fn extended_path(path: &Path) -> io::Result<Vec<u16>> {
         io::ErrorKind::InvalidInput,
         "Cannot convert path to extended-length form",
     ))
+}
+
+// Native pickers return drive paths. Explorer and search use verbatim roots.
+// Match those keys without following links or changing special filenames.
+pub(crate) fn document_path(path: PathBuf, roots: &[PathBuf]) -> io::Result<PathBuf> {
+    let path = expand_short_path(path)?;
+    for root in roots {
+        if let Ok(relative) = path.strip_prefix(dunce::simplified(root)) {
+            let candidate = root.join(relative);
+            if dunce::simplified(&candidate) == path {
+                return Ok(candidate);
+            }
+        }
+    }
+    Ok(path)
+}
+
+fn expand_short_path(path: PathBuf) -> io::Result<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Storage::FileSystem::GetLongPathNameW;
+
+    if !path.as_os_str().as_encoded_bytes().contains(&b'~') {
+        return Ok(path);
+    }
+    let input = extended_path(&path)?;
+    let mut output = vec![0u16; 32768];
+    // SAFETY: extended_path NUL-terminates the input. The buffer size is in UTF-16 units.
+    let len = unsafe { GetLongPathNameW(input.as_ptr(), output.as_mut_ptr(), output.len() as u32) }
+        as usize;
+    if len == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if len >= output.len() {
+        return Err(io::Error::other("Expanded Windows path is too long"));
+    }
+    Ok(std::ffi::OsString::from_wide(&output[..len]).into())
 }
 
 pub(super) fn relocate(from: &Path, to: &Path) -> anyhow::Result<()> {

@@ -5,6 +5,7 @@ import json
 import os
 import re
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,6 +35,31 @@ def emit(event, **fields):
     except BrokenPipeError:
         # A tracked cell can finish and persist its summary after the UI exits.
         sys.stdout = open(os.devnull, "w")
+
+
+def venv_base_python(python):
+    # Launch the venv's base interpreter directly so Jupyter signals and
+    # tracks the kernel process instead of the Windows venv redirector.
+    if os.name != "nt" or Path(python).parent.name.lower() != "scripts":
+        return None
+    exe = Path(python)
+    cfg = exe.parent.parent / "pyvenv.cfg"
+    if not cfg.is_file():
+        return None
+    values = {}
+    for line in cfg.read_text(errors="replace").splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            values[key.strip().lower()] = value.strip()
+    candidates = []
+    if values.get("executable"):
+        candidates.append(Path(values["executable"]))
+    if values.get("home"):
+        candidates.append(Path(values["home"]) / "python.exe")
+    for candidate in candidates:
+        if candidate.is_file() and candidate.resolve() != exe.resolve():
+            return candidate
+    return None
 
 
 class Bridge:
@@ -95,10 +121,22 @@ class Bridge:
         emit("starting")
         self.directory = tempfile.TemporaryDirectory(prefix="axon-")
         base = self.directory.name
+        if os.name == "nt":
+            transport, ip, connection_file = (
+                "tcp",
+                "127.0.0.1",
+                os.path.join(base, "connection.json"),
+            )
+        else:
+            transport, ip, connection_file = (
+                "ipc",
+                base + "/socket",
+                base + "/connection.json",
+            )
         self.km = KernelManager(
-            transport="ipc",
-            ip=base + "/socket",
-            connection_file=base + "/connection.json",
+            transport=transport,
+            ip=ip,
+            connection_file=connection_file,
             cache_ports=False,
         )
         spec = self.km.kernel_spec
@@ -106,26 +144,47 @@ class Bridge:
             raise RuntimeError(
                 "No Python kernelspec available in the AXON bridge environment."
             )
-        spec.argv = [
-            python,
-            "-m",
-            "ipykernel_launcher",
-            "-f",
-            "{connection_file}",
-        ]
         env = dict(
             os.environ,
             MPLBACKEND="module://matplotlib_inline.backend_inline",
             PYTHONSAFEPATH="1",
         )
+        command = [python]
+        interpreter = venv_base_python(python)
+        if interpreter is not None:
+            command = [str(interpreter)]
+            env["__PYVENV_LAUNCHER__"] = str(python)
+        if os.name == "nt":
+            # interrupt_main queues SIGINT but does not wake Windows time.sleep.
+            # Keep Jupyter's event delivery and change only the kernel-side callback.
+            command.extend(
+                [
+                    "-c",
+                    "import functools, runpy, signal; "
+                    "from ipykernel import parentpoller; "
+                    "parentpoller.interrupt_main = functools.partial(signal.raise_signal, signal.SIGINT); "
+                    "runpy.run_module('ipykernel_launcher', run_name='__main__', alter_sys=True)",
+                ]
+            )
+        else:
+            command.extend(["-m", "ipykernel_launcher"])
+        spec.argv = [*command, "-f", "{connection_file}"]
         prefix = Path(python).parent.parent
         if (prefix / "pyvenv.cfg").is_file():
             env["VIRTUAL_ENV"] = str(prefix)
-            env["PATH"] = str(prefix / "bin") + os.pathsep + env.get("PATH", "")
+            bin_dir = prefix / ("Scripts" if os.name == "nt" else "bin")
+            env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
         else:
             env.pop("VIRTUAL_ENV", None)
         self.km.start_kernel(
-            stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=env
+            stdout=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            env=env,
+            **(
+                {"creationflags": subprocess.CREATE_NO_WINDOW}
+                if os.name == "nt"
+                else {}
+            ),
         )
         self.client = self.km.client()
         self.client.start_channels()
@@ -365,9 +424,13 @@ class Bridge:
     def start_record(self, m):
         commit = None
         try:
+            executable = shutil.which("git.exe" if os.name == "nt" else "git")
+            if not executable:
+                raise FileNotFoundError("Git unavailable")
             git = subprocess.run(
-                ["git", "rev-parse", "--verify", "HEAD"],
+                [executable, "rev-parse", "--verify", "HEAD"],
                 capture_output=True,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                 text=True,
                 timeout=2,
                 check=True,

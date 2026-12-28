@@ -111,10 +111,20 @@ impl Session {
             colors: Arc::new(Mutex::new(theme::palette())),
         };
         let shell = if cfg.shell.is_empty() {
-            std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
+            #[cfg(windows)]
+            {
+                std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into())
+            }
+            #[cfg(not(windows))]
+            {
+                std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
+            }
         } else {
             cfg.shell.clone()
         };
+        // cmd.exe treats verbatim drive paths as UNC and changes to the Windows directory.
+        #[cfg(windows)]
+        let dir = dunce::simplified(dir);
         let mut opts = tty::Options {
             shell: Some(tty::Shell::new(shell.clone(), vec![])),
             working_directory: Some(dir.to_owned()),
@@ -133,10 +143,11 @@ impl Session {
         {
             opts.env
                 .insert("VIRTUAL_ENV".into(), prefix.display().to_string());
+            let separator = if cfg!(windows) { ';' } else { ':' };
             opts.env.insert(
                 "PATH".into(),
                 format!(
-                    "{}:{}",
+                    "{}{separator}{}",
                     bin.display(),
                     std::env::var("PATH").unwrap_or_default()
                 ),
@@ -565,7 +576,11 @@ pub fn smoke(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
         cx.background_executor().timer(delay(1200)).await;
         cx.update(|w, cx| {
             assert!(view.read(cx).dock.visible);
-            for key in ["p", "w", "d", "enter"] {
+            #[cfg(windows)]
+            let keys = ["c", "d", "enter"];
+            #[cfg(not(windows))]
+            let keys = ["p", "w", "d", "enter"];
+            for key in keys {
                 w.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
             }
         })
@@ -574,8 +589,12 @@ pub fn smoke(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
         cx.update(|w, cx| {
             let s = view.read(cx);
             let first = s.dock.current().unwrap();
+            #[cfg(windows)]
+            let cwd = dunce::simplified(&s.dir);
+            #[cfg(not(windows))]
+            let cwd = &s.dir;
             assert!(
-                first.screen().contains(s.dir.to_str().unwrap()),
+                first.screen().contains(cwd.to_str().unwrap()),
                 "pwd failed: {:?}",
                 first.screen()
             );
@@ -593,6 +612,9 @@ pub fn smoke(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
                 let columns = first.term.lock().columns();
                 assert!(columns > 10 && columns < 90, "split is {columns} columns");
                 let other = s.dock.current().unwrap();
+                #[cfg(windows)]
+                other.input(b"dir /b\r".to_vec());
+                #[cfg(not(windows))]
                 other.input(b"ls -1\r".to_vec());
                 assert_eq!(s.settings.theme, theme::DEFAULT_THEME);
                 s.action("Color theme", w, cx);
@@ -694,6 +716,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn real_pty_scrollback_search_resize_and_exit() {
         let tmp = tempfile::tempdir().unwrap();
@@ -737,6 +760,127 @@ mod tests {
         session.input(b"printf '\\033[?1049h\\033[31mRED\\033[0m'\r".to_vec());
         wait(&|| session.term.lock().mode().contains(TermMode::ALT_SCREEN));
         session.input(b"printf '\\033[?1049l'; exit\r".to_vec());
+        wait(&|| session.exited());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn real_pty_scrollback_search_resize_and_exit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = Settings {
+            shell: "powershell.exe".into(),
+            ..Default::default()
+        };
+        let (session, _rx) = Session::start(1, 1, &cfg, tmp.path(), None).unwrap();
+        let wait = |predicate: &dyn Fn() -> bool| {
+            for _ in 0..500 {
+                if predicate() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("terminal timed out {:?}", session.screen());
+        };
+        session.input(
+            b"Write-Output ('ax'+'on-pty:cwd'); (Get-Location).Path; Write-Output ($Host.UI.RawUI.WindowSize.Height.ToString() + ' ' + $Host.UI.RawUI.WindowSize.Width.ToString())\r".to_vec(),
+        );
+        // The prompt can contain the search text. A colon cannot occur in a directory name.
+        const MARKER: &str = "axon-pty:cwd";
+        wait(&|| {
+            let screen = session.screen();
+            screen.contains(MARKER) && screen.lines().any(|line| line == "14 100")
+        });
+        // PowerShell expands short paths and ConPTY can wrap the printed directory.
+        let screen = session.screen();
+        let (_, output) = screen.split_once(MARKER).unwrap();
+        let (cwd, _) = output.split_once("\n14 100").unwrap();
+        assert_eq!(
+            std::fs::canonicalize(cwd.replace('\n', "")).unwrap(),
+            tmp.path().canonicalize().unwrap(),
+            "unexpected working directory: {screen:?}"
+        );
+        session
+            .proxy
+            .sender
+            .get()
+            .unwrap()
+            .send(Msg::Resize(WindowSize {
+                num_cols: 83,
+                num_lines: 21,
+                cell_width: 9,
+                cell_height: 20,
+            }))
+            .unwrap();
+        session.input(
+            b"1..30 | ForEach-Object { $_ }; Write-Output ($Host.UI.RawUI.WindowSize.Height.ToString() + ' ' + $Host.UI.RawUI.WindowSize.Width.ToString())\r".to_vec(),
+        );
+        wait(&|| session.screen().contains("21 83"));
+        assert!(session.find(MARKER));
+        assert_eq!(
+            session.term.lock().selection_to_string().as_deref(),
+            Some(MARKER)
+        );
+        assert!(session.term.lock().grid().display_offset() > 0);
+        session.input(
+            b"$e=[char]27; Write-Host -NoNewline ($e+'[?1049h'+$e+'[31mRED'+$e+'[0m')\r".to_vec(),
+        );
+        wait(&|| session.term.lock().mode().contains(TermMode::ALT_SCREEN));
+        session.input(b"$e=[char]27; Write-Host -NoNewline ($e+'[?1049l'); exit\r".to_vec());
+        wait(&|| session.exited());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn project_terminal_inherits_the_selected_virtual_environment() {
+        let root = tempfile::tempdir().unwrap();
+        let env = root.path().join(".venv");
+        std::fs::create_dir_all(env.join("Scripts")).unwrap();
+        std::fs::write(env.join("pyvenv.cfg"), "").unwrap();
+        let scripts = env.join("Scripts");
+        let exe = scripts.join("python.exe");
+        std::fs::write(&exe, "").unwrap();
+        let exe = exe.to_string_lossy().into_owned();
+        let cfg = Settings {
+            shell: "powershell.exe".into(),
+            ..Default::default()
+        };
+        let (session, _rx) = Session::start(1, 1, &cfg, root.path(), Some(&exe)).unwrap();
+        session.input(
+            b"Write-Output $env:VIRTUAL_ENV; Write-Output ($env:PATH.Split(';')[0]); exit\r"
+                .to_vec(),
+        );
+        let env_text = env.to_string_lossy().into_owned();
+        let scripts_text = scripts.to_string_lossy().into_owned();
+        let mut screen = String::new();
+        for _ in 0..500 {
+            screen = session.screen();
+            let lines = screen.lines().map(str::trim).collect::<Vec<_>>();
+            if lines.contains(&env_text.as_str()) && lines.contains(&scripts_text.as_str()) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("terminal did not inherit the virtual environment:\n{screen}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn default_shell_opens_working_terminal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = Settings::default();
+        let (session, _rx) = Session::start(1, 1, &cfg, tmp.path(), None).unwrap();
+        let wait = |predicate: &dyn Fn() -> bool| {
+            for _ in 0..500 {
+                if predicate() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("terminal timed out {:?}", session.screen());
+        };
+        session.input(b"echo ax^on-pty\r".to_vec());
+        wait(&|| session.screen().contains("axon-pty"));
+        session.input(b"exit\r".to_vec());
         wait(&|| session.exited());
     }
 }

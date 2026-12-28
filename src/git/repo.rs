@@ -4,13 +4,13 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{
     io::Read,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 const LIMIT: u64 = 8 * 1024 * 1024;
 
 fn run(dir: &Path, args: &[&str], paths: &[&Path]) -> Result<Vec<u8>> {
-    let mut git = Command::new("git");
+    let mut git = crate::kernel::background_command("git");
     git.current_dir(dir)
         .args([
             "--no-pager",

@@ -1,10 +1,6 @@
 use super::*;
 use sha2::{Digest, Sha256};
-use std::{
-    io::Write,
-    process::{Command, Stdio},
-    sync::LazyLock,
-};
+use std::{io::Write, process::Stdio, sync::LazyLock};
 static MATH: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(
         r"(?s)\x60\x60\x60.*?\x60\x60\x60|~~~.*?~~~|\x60[^\x60\n]*\x60|\\\$|\$\$(.{1,1024}?)\$\$|\$\[(.{1,1024}?)\]\$|\$([^\n$]{1,1024})\$|\\\[(.{1,1024}?)\\\]|\\\((.{1,1024}?)\\\)",
@@ -58,7 +54,7 @@ fn save_cache(path: &Path, rendered: &HashMap<String, String>) {
 }
 fn render(values: &[String]) -> anyhow::Result<HashMap<String, Arc<Image>>> {
     let dir = tempfile::tempdir()?;
-    let mut child = Command::new(kernel::bridge_python())
+    let mut child = kernel::python_command(kernel::bridge_python())
         .args(["-I", "-c", include_str!("../python/math_render.py")])
         .current_dir(dir.path())
         .env("MPLCONFIGDIR", dir.path())

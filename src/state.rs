@@ -72,7 +72,10 @@ impl Default for Settings {
 }
 pub fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("AXON_HOME").unwrap_or_else(|| {
-        PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+        let user = std::env::var_os("HOME");
+        #[cfg(windows)]
+        let user = user.or_else(|| std::env::var_os("USERPROFILE"));
+        PathBuf::from(user.unwrap_or_default())
             .join(".config/axon")
             .into_os_string()
     }))

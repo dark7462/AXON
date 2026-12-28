@@ -459,7 +459,7 @@ impl Axon {
                 } else {
                     &path
                 };
-                cx.write_to_clipboard(ClipboardItem::new_string(p.display().to_string()));
+                cx.write_to_clipboard(ClipboardItem::new_string(ui::display_path(p)));
                 self.message = "Path copied".into()
             }
             "Open in terminal" => self.shell_here(self.project.parent(), w, cx),

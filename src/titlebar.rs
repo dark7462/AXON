@@ -7,9 +7,13 @@ use ui::{label, palette, row};
 const HEIGHT: f32 = 43.;
 const BUTTON_WIDTH: f32 = 46.;
 
-pub fn enabled(w: &Window) -> bool {
+pub fn windows_ui() -> bool {
     let preview = cfg!(feature = "ui-smoke") && std::env::var_os("AXON_PREVIEW_TITLEBAR").is_some();
-    (cfg!(windows) || preview) && !w.is_fullscreen()
+    cfg!(windows) || preview
+}
+
+pub fn enabled(w: &Window) -> bool {
+    windows_ui() && !w.is_fullscreen()
 }
 
 pub fn inset(w: &Window) -> f32 {
@@ -28,6 +32,14 @@ pub fn toolbar_width(w: &Window) -> f32 {
 // Dialogs block workspace input while the caption stays available.
 pub fn backdrop(w: &Window) -> Div {
     div().absolute().inset_0().top(px(inset(w))).occlude()
+}
+
+// A separate hit target behind the panel avoids dismissing it on child clicks.
+pub fn dismiss_layer(id: &'static str) -> Stateful<Div> {
+    div().id(id).absolute().inset_0().on_click(|_, w, cx| {
+        cx.stop_propagation();
+        w.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
+    })
 }
 
 // Keep interactive descendants out of the caption hit test. Without this,

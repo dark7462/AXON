@@ -130,7 +130,7 @@ impl Axon {
         let selected = self.project.selected == path;
         let active = self.tab().path.as_ref() == Some(&path);
         let expanded = self.project.expanded.contains(&path);
-        let tooltip = path.display().to_string();
+        let tooltip = display_path(&path);
         let destination = if e.folder {
             path.clone()
         } else {

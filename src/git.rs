@@ -52,6 +52,12 @@ impl Git {
     }
 }
 
+fn git_path(path: &Path) -> &Path {
+    #[cfg(windows)]
+    let path = dunce::simplified(path);
+    path
+}
+
 impl Axon {
     fn git_folder(&self) -> PathBuf {
         self.tab()
@@ -61,7 +67,7 @@ impl Axon {
                 self.project
                     .roots
                     .iter()
-                    .find(|root| file.starts_with(root))
+                    .find(|root| git_path(file).starts_with(git_path(root)))
             })
             .unwrap_or(&self.dir)
             .clone()
@@ -228,7 +234,7 @@ impl Axon {
         if action.changes_files() {
             for t in &self.tabs {
                 if let Some(path) = &t.path
-                    && path.starts_with(&root)
+                    && git_path(path).starts_with(git_path(&root))
                 {
                     if t.dirty || t.saving || t.inflight.is_some() || !t.queue.is_empty() {
                         self.git.notice =
@@ -316,7 +322,7 @@ impl Axon {
                             } else {
                                 s.git.notice = format!(
                                     "{} changed on disk. Review the open tab before saving.",
-                                    path.display()
+                                    ui::display_path(&path)
                                 );
                             }
                         }
@@ -381,7 +387,7 @@ impl Axon {
             }
             "Git initialize" => self.confirm_git(
                 Action::Init,
-                format!("Initialize {}", self.git.directory.display()),
+                format!("Initialize {}", ui::display_path(&self.git.directory)),
                 w,
                 cx,
             ),
@@ -409,11 +415,11 @@ impl Axon {
                     } else {
                         (Action::Unstage(None), r.staged())
                     };
-                    if count > view::PAGE || r.root != self.git.directory {
+                    if count > view::PAGE || git_path(&r.root) != git_path(&self.git.directory) {
                         let label = format!(
                             "{} for all {count} files in {}",
                             action.description(),
-                            r.root.display()
+                            ui::display_path(&r.root)
                         );
                         self.confirm_git(action, label, w, cx);
                     } else {

@@ -122,6 +122,8 @@ impl Dashboard {
 
 pub fn folder(t: &Tab) -> PathBuf {
     let path = t.path.as_ref().unwrap_or(&t.snapshot);
+    #[cfg(windows)]
+    let path = dunce::simplified(path);
     let key = Sha256::digest(path.as_os_str().as_encoded_bytes());
     home().join("live-training").join(base64::Engine::encode(
         &base64::engine::general_purpose::URL_SAFE_NO_PAD,

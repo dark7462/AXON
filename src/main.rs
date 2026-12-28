@@ -1,3 +1,8 @@
+#![cfg_attr(
+    all(windows, not(feature = "ui-smoke"), not(test)),
+    windows_subsystem = "windows"
+)]
+
 mod commands;
 #[cfg(feature = "ui-smoke")]
 mod edit_smoke;
@@ -95,7 +100,7 @@ fn default_python(s: &Settings) -> String {
         return s.python.clone();
     }
     std::env::var_os("VIRTUAL_ENV")
-        .map(|p| PathBuf::from(p).join("bin/python"))
+        .map(|p| kernel::venv_python(Path::new(&p)))
         .unwrap_or_else(kernel::bridge_python)
         .display()
         .to_string()
@@ -155,9 +160,17 @@ impl Axon {
             issues: vec![],
         };
         for path in paths {
+            #[cfg(windows)]
+            let path = match project::files::document_path(path, &this.project.roots) {
+                Ok(path) => path,
+                Err(e) => {
+                    this.message = format!("Cannot expand Windows path • {e}");
+                    continue;
+                }
+            };
             match read_book(&path) {
                 Ok((b, bytes)) => this.add(b, Some(path), Some(bytes)),
-                Err(e) => this.message = format!("{} • {e}", path.display()),
+                Err(e) => this.message = format!("{} • {e}", ui::display_path(&path)),
             }
         }
         if this.tabs.is_empty() {
@@ -310,6 +323,15 @@ impl Axon {
         }
     }
     fn open(&mut self, p: PathBuf, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        let p = match project::files::document_path(p, &self.project.roots) {
+            Ok(path) => path,
+            Err(e) => {
+                self.message = format!("Cannot expand Windows path • {e}");
+                cx.notify();
+                return;
+            }
+        };
         if let Some(i) = self.tabs.iter().position(|t| t.path.as_ref() == Some(&p)) {
             self.active = i;
             self.reveal_tab(cx);
@@ -453,7 +475,7 @@ impl Axon {
                     match result {
                         Ok(bytes) => {
                             if let Some(p) = target {
-                                s.message = format!("Saved {}", p.display());
+                                s.message = format!("Saved {}", ui::display_path(&p));
                                 if !export && !strip {
                                     t.last_check =
                                         fs::metadata(&p).ok().and_then(|m| m.modified().ok());

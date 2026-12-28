@@ -2,7 +2,7 @@
 
 **Write. Execute. Visualize. Understand.**
 
-AXON is a native Linux notebook editor for Python, NumPy, scikit-learn and PyTorch. It runs a local Jupyter kernel per active notebook. Lens can record a training step, show its tensor operations and play back stored values.
+AXON is a native notebook editor for Linux with experimental [Windows x64 support](#windows-x64). It runs a local Jupyter kernel per active notebook for Python, NumPy, scikit-learn and PyTorch. Lens can record a training step, show its tensor operations and play back stored values.
 
 This is an early development release. Read [the development report](PROGRESS.md) for the measured limits, compatibility and unfinished features. The [roadmap](ROADMAP.md) tracks follow-up work.
 
@@ -33,6 +33,36 @@ The tested interpreter is CPython 3.13. The bridge uses jupyter_client and the s
 - For the **Linux archive**, extract it, enter `axon-linux-x86_64`, run `./setup-runtime.sh` once, then `./bin/axon share/axon/examples/mlp.ipynb`. The archive needs compatible Linux system libraries and uv for setup. The native program embeds the bridge sources. Keep its directory structure intact after setup.
 - The [Arch PKGBUILD](packaging/arch/PKGBUILD) builds from the checkout. Run `makepkg` inside `packaging/arch`. The package uses system Python unless `AXON_PYTHON` points to a separate bridge environment. Install it with your usual package manager. The package does not install PyTorch.
 - To uninstall a user installation, remove the AXON-specific files under the chosen prefix. These are `bin/axon`, `lib/axon/harper-ls`, `share/applications/axon.desktop`, `share/icons/hicolor/scalable/apps/axon.svg`, `share/licenses/axon` and `share/axon`. Save any edited example notebooks before removing that directory. For an Arch package, uninstall `axon` with your package manager. Leave `~/.config/axon` intact until any recovery files have been checked.
+
+## Windows x64
+
+For a source build, install Git for Windows, PowerShell 7.3 or later, uv, stable Rust for x64 MSVC, the Visual Studio C++ build tools and the Windows SDK. From the repository root in PowerShell, run
+
+```powershell
+./scripts/setup-windows.ps1
+cargo run --locked --release
+```
+
+Setup creates a Python 3.13 environment in `.venv`, installs notebook packages, CPU PyTorch and Pyrefly, and verifies Harper in `target/tools`. Choose **Get started** in an empty notebook to open a lesson. Select its code cell and press **Ctrl+Enter** to run it. Windows kernels connect over loopback TCP. Use **Terminal shell** to choose PowerShell instead of the default Command Prompt.
+
+### Portable ZIP
+
+Run `./scripts/bundle-windows.ps1` after setup. The script prints the archive path and SHA-256 hash. It uses all eight examples from Git HEAD. Extract the ZIP to a writable folder where you plan to keep it. With uv and PowerShell 7.3+ on PATH, open **Setup AXON.cmd** and type `INSTALL` to download the runtime into `share/axon/venv`. Launch `bin/axon.exe` after setup.
+
+### Installer preview
+
+Run `./scripts/build-setup.ps1` to build the ZIP and an unsigned **AXON Setup.exe**. The builder needs Windows Installer, MakeCab, the .NET Framework C# compiler and the Windows x64 uv 0.9.30 Python wheel. To prepare the pinned builder in a separate environment, run
+
+```powershell
+uv venv --python 3.13 --no-project target/axon-builder
+uv pip install --python target/axon-builder/Scripts/python.exe uv==0.9.30
+$env:PATH = "$PWD\target\axon-builder\Scripts;$env:PATH"
+./scripts/build-setup.ps1
+```
+
+Start a trusted build of Setup as a regular user. **Install** downloads Python and dependencies for your account under `%LOCALAPPDATA%\AXON`. Windows requests administrator approval for the application in Program Files and the selected shortcuts. Each account needs its own runtime. Uninstalling from Windows Settings leaves user environments, notebooks and recovery data in place.
+
+Run `bash -o igncr scripts/test.sh` in Git Bash and `./scripts/smoke-chooser.ps1` in PowerShell on an interactive desktop. Native Windows installation, upgrades and removal still need verification. Explorer's **Move to Trash** requires Linux's `gio` and has no Windows Recycle Bin integration yet.
 
 ## Explore scikit-learn and NumPy
 
@@ -279,7 +309,7 @@ Click a dot beside **Syntax colors** to edit a common token, or open the menu fo
 
 ### Integrated terminal
 
-Press **Ctrl+J** or **Ctrl+grave** to show or hide the bottom panel. The first open starts an interactive shell in the explorer directory. Further toggles preserve the session. The down arrow beside **+** sets the default executable for new shells. The system login shell is used by default. The shell inherits the app environment independently of the notebook kernel. Activate your virtual environment in the shell if needed.
+Press **Ctrl+J** or **Ctrl+grave** to show or hide the bottom panel. The first open starts an interactive shell in the explorer directory. Further toggles preserve the session. The down arrow beside **+** sets the default executable for new shells. Linux uses the login shell and Windows uses `COMSPEC` or `cmd.exe`. New shells inherit the project's selected virtual environment.
 
 | Terminal action | Control |
 | --- | --- |

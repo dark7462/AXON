@@ -406,6 +406,27 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
         .unwrap();
     cx.background_executor().timer(delay(520)).await;
     eprintln!("EDIT SETTINGS");
+    if titlebar::windows_ui() {
+        cx.update(|w, cx| view.update(cx, |s, cx| s.action("Color theme", w, cx)))
+            .unwrap();
+        cx.background_executor().timer(delay(400)).await;
+        cx.update(|w, cx| {
+            let center = w.viewport_size().width / 2.;
+            click_at(point(center, px(80. + titlebar::inset(w))), 1, w, cx);
+            assert!(view.read(cx).dialog.is_some());
+            click_at(point(px(6.), px(100.)), 1, w, cx);
+            assert!(view.read(cx).dialog.is_none());
+            assert!(view.read(cx).prefs.is_some());
+        })
+        .unwrap();
+        cx.background_executor().timer(delay(400)).await;
+        cx.update(|w, cx| {
+            click_at(point(px(6.), px(100.)), 1, w, cx);
+            assert!(view.read(cx).prefs.is_none());
+            view.update(cx, |s, cx| s.action("Settings", w, cx));
+        })
+        .unwrap();
+    }
     cx.background_executor().timer(delay(1400)).await;
     cx.update(|w, cx| {
         view.update(cx, |s, cx| {
@@ -496,14 +517,25 @@ async fn conflicts(view: &Entity<Axon>, cx: &mut AsyncWindowContext, root: &Path
                     lines.iter().any(|l| l == "+local") && lines.iter().any(|l| l == "-external")
                 );
                 fs::write(&path, content("newer")).unwrap();
-                s.submit(Some("Keep snapshot and reload".into()), w, cx)
+                s.submit(Some("Keep snapshot and reload".into()), w, cx);
+                assert!(s.tab().saving);
             })
         })
         .unwrap();
-        cx.background_executor().timer(pause).await;
+        // Check the reload result before the periodic disk scan updates the status.
+        let deadline = Instant::now() + pause;
+        while cx.update(|_, cx| view.read(cx).tab().saving).unwrap() && Instant::now() < deadline {
+            cx.background_executor()
+                .timer(Duration::from_millis(10))
+                .await;
+        }
         cx.update(|w, cx| {
             view.update(cx, |s, cx| {
-                assert!(s.tab().dirty && s.message.contains("cancelled"));
+                assert!(
+                    s.tab().dirty && !s.tab().saving && s.message.contains("cancelled"),
+                    "{}",
+                    s.message
+                );
                 assert_eq!(s.tab().book.cells[0].source(), "local\n");
                 s.action("Reload from disk", w, cx)
             })

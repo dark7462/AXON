@@ -4,11 +4,13 @@ import io
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
 import sysconfig
 import tempfile
+import threading
 import tokenize
 from pathlib import Path
 
@@ -17,10 +19,9 @@ from pathlib import Path
 TOOLS = (
     Path(sys.argv[1]) if len(sys.argv) > 1 else Path(sys.prefix) / "lib/axon/pyrefly"
 )
-BUNDLED = (TOOLS / "bin/pyrefly").is_file()
-PYREFLY = (
-    TOOLS / "bin/pyrefly" if BUNDLED else Path(sys.executable).with_name("pyrefly")
-)
+NAME = "pyrefly.exe" if os.name == "nt" else "pyrefly"
+BUNDLED = (TOOLS / "bin" / NAME).is_file()
+PYREFLY = TOOLS / "bin" / NAME if BUNDLED else Path(sys.executable).with_name(NAME)
 STUBS = TOOLS if BUNDLED else Path(sysconfig.get_path("purelib"))
 
 KINDS = {
@@ -111,7 +112,14 @@ def configure(folder, root, directory, python):
     # document lives in a private config root and is only sent over stdio.
     exe = Path(python or sys.executable)
     sites = []
-    if exe.is_absolute():
+    if exe.is_absolute() and os.name == "nt":
+        prefix = (
+            exe.parent.parent if exe.parent.name.lower() == "scripts" else exe.parent
+        )
+        site = prefix / "Lib" / "site-packages"
+        if site.is_dir():
+            sites = [site]
+    elif exe.is_absolute():
         sites = sorted(
             p
             for p in (exe.parent.parent / "lib").glob("python*/site-packages")
@@ -125,7 +133,10 @@ def configure(folder, root, directory, python):
     for name in ("torch-shape-stubs", "numpy-shape-stubs", "shape_extensions"):
         source = STUBS / name
         if source.is_dir():
-            (stubs / name).symlink_to(source, target_is_directory=True)
+            if os.name == "nt":
+                shutil.copytree(source, stubs / name)
+            else:
+                (stubs / name).symlink_to(source, target_is_directory=True)
     version = re.fullmatch(r"python(\d+\.\d+)", sites[0].parent.name)
     config = {
         "skip-interpreter-query": True,
@@ -140,11 +151,20 @@ def configure(folder, root, directory, python):
         "".join(
             f"{key} = {json.dumps(value, ensure_ascii=False)}\n"
             for key, value in config.items()
-        )
+        ),
+        encoding="utf-8",
     )
 
 
 class Server:
+    expired = False
+
+    def expire(self):
+        self.expired = True
+        proc = self.proc
+        if proc is not None:
+            proc.kill()
+
     def __init__(self):
         self.proc = None
         self.folder = None
@@ -183,7 +203,10 @@ class Server:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
+        if self.expired:
+            raise TimeoutError("Pyrefly timed out")
         self.call(
             "initialize",
             {
@@ -336,17 +359,30 @@ def timed_out(*_):
 
 if __name__ == "__main__":
     server = Server()
-    signal.signal(signal.SIGALRM, timed_out)
+    if sys.platform != "win32":
+        signal.signal(signal.SIGALRM, timed_out)
     try:
         for request in sys.stdin:
-            signal.alarm(15)
+            if sys.platform == "win32":
+                timer = threading.Timer(15, server.expire)
+                server.expired = False
+                timer.start()
+            else:
+                signal.alarm(15)
             try:
                 answer = server.analyze(json.loads(request))
             except Exception as exc:
                 server.close()
                 answer = {"info": str(exc)}
             finally:
-                signal.alarm(0)
+                if sys.platform == "win32":
+                    timer.cancel()
+                    timer.join()
+                    if server.expired:
+                        server.close()
+                        answer = {"info": "Pyrefly timed out"}
+                else:
+                    signal.alarm(0)
             print(json.dumps(answer), flush=True)
     finally:
         server.close()

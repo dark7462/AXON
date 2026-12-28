@@ -42,6 +42,11 @@ fn switch(root: &Path, name: &str) {
 fn stage_literal_paths_partial_commits_and_renames() {
     let temp = fixture();
     let root = temp.path();
+    // Windows filenames cannot contain `:`/`*`/newlines; keep leading-dash and
+    // whitespace coverage there while Unix retains pathspec-magic coverage.
+    #[cfg(windows)]
+    let name = "- new file.txt";
+    #[cfg(not(windows))]
     let name = ":(glob)* new\nfile.txt";
     let file = root.join(name);
     fs::write(&file, "one\n").unwrap();

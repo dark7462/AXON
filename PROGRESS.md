@@ -2,6 +2,16 @@
 
 This local development release runs on the tested Arch Linux desktop. It is suitable for evaluating real notebooks on copies of your files. The complete research IDE described in the brief remains unfinished.
 
+## Windows x64 integration · 2026-12-28
+
+- Adapted the local Windows work from [Vijayapardhu's PR #5](https://github.com/karthik132007/AXON/pull/5) at `f716f46` to the current workspace. Kept the existing caption, icon, settings, search, automatic Lens selection and live dashboard. Colab and Drive remain separate.
+- Added local loopback kernel transport, Windows interrupts and virtual environments, console-free background tools, Pyrefly timeouts, Harper paths, math limits, Git path handling, terminal support, starter lessons, portable ZIP and unsigned Setup builds. The Windows CI job now includes kernel and desktop tests and both packaging paths.
+- On Linux, the locked Rust workspace passed `cargo check` for `x86_64-pc-windows-msvc` with all targets and features and separately with default binary features. This used Rust 1.100.1, clang-cl and Wine headers. No Windows executable was linked or run.
+- `scripts/test.sh` passed 61 Rust tests with one ignored and 97 Python tests, including real kernels, selected environment checks, Unicode, interruption and gradient comparisons with plain PyTorch. The separate run including Harper passed all 62 Rust tests. The Linux release build passed.
+- The Linux desktop with the Windows caption preview at scale 1 passed the editor, project and settings reopen, private-bus chooser, temporary uv plot environment, Git, terminal, recovery and live training smokes, plus all 14 notebook smoke stages. The preview exercised outside-click dismissal and settings persistence.
+- Verified SHA-256 values for the Windows Harper archive and server and the uv 0.9.30 wheel and executable. PowerShell 7.5.4 parsed all six scripts and Roslyn parsed Setup.cs. A staging check verified the Cargo workspace, icon resources and all eight examples against Git HEAD.
+- Native Windows runtime behavior, ConPTY, file dialogs, GPU readings, the hosted CI run, installer compilation, elevation, upgrades and uninstall remain unverified. Windows Recycle Bin support and code signing are still pending.
+
 ## Automatic Lens selection · 2026-12-28
 
 - Lens detects scikit-learn imports and qualified references in Python code cells before execution. Mixed notebooks start with scikit-learn. Other notebooks start on Network. Editing the first or last reference updates the view. Explicit inspections and recordings still open their own results.

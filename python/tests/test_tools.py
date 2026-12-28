@@ -91,11 +91,14 @@ def test_notebook_completion_worker(tmp_path):
     # nor any analyzed code may run while completing an identifier.
     marker = tmp_path / "executed"
     trap = f"open({str(marker)!r}, 'w').close()"
-    python = tmp_path / ".venv/bin/python"
+    windows = sys.platform == "win32"
+    python = tmp_path / ".venv" / ("Scripts/python.exe" if windows else "bin/python")
     python.parent.mkdir(parents=True)
     python.write_text(f"#!/bin/sh\ntouch {marker}\n")
     python.chmod(0o755)
-    site = python.parent.parent / "lib/python3.13/site-packages"
+    site = python.parent.parent / (
+        "Lib/site-packages" if windows else "lib/python3.13/site-packages"
+    )
     site.mkdir(parents=True)
     (site / "sample_ml.py").write_text(f"{trap}\ndef predict_batch(x): pass\n")
     (tmp_path / "training.py").write_text(f"{trap}\nloss_history = []\n")

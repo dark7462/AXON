@@ -240,7 +240,7 @@ impl Axon {
             v.note = format!("Use a .{} filename", v.ext)
         } else {
             v.note = match axon_notebook::create_new(&path, &v.image.bytes) {
-                Ok(_) => format!("Saved {}", path.display()),
+                Ok(_) => format!("Saved {}", ui::display_path(&path)),
                 Err(e) => format!("Export failed • {e}"),
             };
             self.refresh_project(false, cx)
@@ -437,7 +437,10 @@ impl Axon {
             .flex()
             .items_center()
             .justify_center()
-            .child(panel)
+            .when(titlebar::windows_ui(), |bg| {
+                bg.child(titlebar::dismiss_layer("plot-dismiss"))
+            })
+            .child(panel.when(titlebar::windows_ui(), |p| p.occlude()))
             .into_any_element()
     }
 }

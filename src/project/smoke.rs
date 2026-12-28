@@ -33,20 +33,50 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
     }
     if let Some(path) = std::env::var_os("AXON_CHOOSER_DIR") {
         let path = PathBuf::from(path);
+        let expected_dir = path.canonicalize().unwrap();
+        #[cfg(windows)]
+        let (changed, _subscription) = cx
+            .update(|_, cx| {
+                let (sender, receiver) = async_channel::bounded(1);
+                let subscription = cx.observe(&view, move |_, _| {
+                    if sender.is_empty() {
+                        sender.try_send(()).unwrap();
+                    }
+                });
+                (receiver, subscription)
+            })
+            .unwrap();
         let wait = Duration::from_millis(800);
         cx.background_executor().timer(wait).await;
         for binding in ["ctrl-k", "ctrl-o"] {
             cx.update(|w, cx| key(binding, w, cx)).unwrap();
             cx.background_executor().timer(wait).await;
         }
+        #[cfg(windows)]
+        while cx
+            .update(|_, cx| view.read(cx).dir != expected_dir)
+            .unwrap()
+        {
+            changed.recv().await.unwrap();
+        }
         cx.update(|w, cx| {
-            assert_eq!(view.read(cx).dir, path);
+            assert_eq!(view.read(cx).dir, expected_dir);
             key("ctrl-o", w, cx);
         })
         .unwrap();
+        #[cfg(windows)]
+        while cx
+            .update(|_, cx| view.read(cx).tab().path.is_none())
+            .unwrap()
+        {
+            changed.recv().await.unwrap();
+        }
         cx.background_executor().timer(wait).await;
         cx.update(|_, cx| {
-            assert_eq!(view.read(cx).tab().path, Some(path.join("README.md")));
+            assert_eq!(
+                view.read(cx).tab().path,
+                Some(expected_dir.join("README.md"))
+            );
             eprintln!("AXON CHOOSER PASS");
             cx.quit();
         })
@@ -54,7 +84,8 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("neural-lab");
+    let base = tmp.path().canonicalize().unwrap();
+    let root = base.join("neural-lab");
     let studies = root.join("notebooks");
     let models = root.join("models");
     fs::create_dir_all(&studies).unwrap();
@@ -317,7 +348,7 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
         key("escape", w, cx);
         assert!(view.read(cx).project.menu.is_none());
         view.update(cx, |s, cx| {
-            let extra = tmp.path().join("shared");
+            let extra = base.join("shared");
             fs::create_dir(&extra).unwrap();
             s.set_folder(extra.clone(), true, cx);
             assert_eq!(s.project.roots.len(), 2);
@@ -331,7 +362,7 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
     cx.background_executor().timer(wait(500)).await;
     cx.update(|w, cx| {
         view.update(cx, |s, cx| {
-            let extra = tmp.path().join("shared");
+            let extra = base.join("shared");
             assert_eq!(
                 fs::read_to_string(extra.join("config.toml")).unwrap(),
                 "seed = 42"

@@ -4,11 +4,33 @@ import base64
 import io
 import json
 import re
-import resource
 import sys
 
-resource.setrlimit(resource.RLIMIT_CPU, (10, 12))
-resource.setrlimit(resource.RLIMIT_AS, (1024**3, 1024**3))
+if sys.platform == "win32":
+    from typing import SupportsInt, cast
+
+    import win32api
+    import win32job
+
+    # Windows counts user CPU time in 100 ns units and limits committed memory.
+    # Keep the owning PyHANDLE alive. The pywin32 stub incorrectly declares None.
+    handle = cast(SupportsInt, win32job.CreateJobObject(None, ""))
+    job = int(handle)
+    kind = win32job.JobObjectExtendedLimitInformation
+    limits = win32job.QueryInformationJobObject(job, kind)
+    limits["BasicLimitInformation"].update(
+        LimitFlags=win32job.JOB_OBJECT_LIMIT_PROCESS_TIME
+        | win32job.JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+        PerProcessUserTimeLimit=10 * 10_000_000,
+    )
+    limits["ProcessMemoryLimit"] = 1024**3
+    win32job.SetInformationJobObject(job, kind, limits)
+    win32job.AssignProcessToJobObject(job, win32api.GetCurrentProcess())
+else:
+    import resource
+
+    resource.setrlimit(resource.RLIMIT_CPU, (10, 12))
+    resource.setrlimit(resource.RLIMIT_AS, (1024**3, 1024**3))
 import matplotlib as mpl  # noqa: E402
 import numpy as np  # noqa: E402
 from matplotlib import mathtext  # noqa: E402

@@ -5,8 +5,14 @@ export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
 cargo fmt --all --check
 cargo check --locked --workspace
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-cargo test --locked --workspace
-.venv/bin/ruff format --check python
-.venv/bin/ruff check python
-.venv/bin/ty check --python .venv python/*.py
-.venv/bin/python -m pytest -q python
+tools=.venv/bin
+if [[ "${OS:-}" == Windows_NT ]]; then
+    tools=.venv/Scripts
+    cargo test --locked --workspace -- --include-ignored
+else
+    cargo test --locked --workspace
+fi
+"$tools/ruff" format --check python
+"$tools/ruff" check python
+"$tools/ty" check --python .venv python/*.py
+"$tools/python" -m pytest -q python

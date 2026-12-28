@@ -2,11 +2,11 @@ use super::*;
 use component::input::{CompletionProvider, HoverProvider, Rope, RopeExt};
 use lsp_types::{CompletionContext, CompletionResponse, CompletionTriggerKind};
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc;
 
 fn analyze(input: V) -> anyhow::Result<V> {
-    let mut child = Command::new(kernel::bridge_python())
+    let mut child = kernel::python_command(kernel::bridge_python())
         .args(["-I", "-c", include_str!("../python/language.py")])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -199,7 +199,7 @@ fn stop(process: &mut Option<std::process::Child>) {
 fn query(process: &mut Option<std::process::Child>, input: V) -> anyhow::Result<Answer> {
     if process.is_none() {
         *process = Some(
-            Command::new(kernel::bridge_python())
+            kernel::python_command(kernel::bridge_python())
                 .args([
                     "-I",
                     "-u",

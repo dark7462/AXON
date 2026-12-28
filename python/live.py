@@ -22,8 +22,16 @@ def gpu():
             return dict(gpu=busy, vram=used, capacity=total)
         except (OSError, ValueError):
             continue
-    for path in ("/usr/bin/nvidia-smi", "/usr/local/bin/nvidia-smi"):
-        if Path(path).is_file():
+    if os.name == "nt":
+        paths = [
+            Path(os.environ["SystemRoot"]) / "System32/nvidia-smi.exe",
+            Path(os.environ["ProgramFiles"])
+            / "NVIDIA Corporation/NVSMI/nvidia-smi.exe",
+        ]
+    else:
+        paths = [Path("/usr/bin/nvidia-smi"), Path("/usr/local/bin/nvidia-smi")]
+    for path in paths:
+        if path.is_file():
             result = subprocess.check_output(
                 [
                     path,
@@ -33,6 +41,7 @@ def gpu():
                 ],
                 timeout=1,
                 stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             )
             busy, used, total = map(int, result.split(b","))
             return dict(gpu=busy, vram=used << 20, capacity=total << 20)

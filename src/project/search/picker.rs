@@ -170,7 +170,10 @@ impl Search {
             .justify_center()
             .items_start()
             .pt(px(top))
-            .child(picker)
+            .when(titlebar::windows_ui(), |bg| {
+                bg.child(titlebar::dismiss_layer("search-dismiss"))
+            })
+            .child(picker.when(titlebar::windows_ui(), |p| p.occlude()))
     }
 }
 
