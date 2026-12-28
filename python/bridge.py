@@ -1,5 +1,6 @@
 """Local v1 JSON-lines bridge. The main thread exclusively owns all ZMQ sockets."""
 
+import errno
 import hashlib
 import json
 import os
@@ -32,7 +33,12 @@ MIME = "application/vnd.axon+json"
 def emit(event, **fields):
     try:
         print(json.dumps(dict(v=1, event=event, **fields), allow_nan=False), flush=True)
-    except BrokenPipeError:
+    except OSError as exc:
+        # Windows can report EINVAL when the reader closes a stdout pipe.
+        if not isinstance(exc, BrokenPipeError) and not (
+            os.name == "nt" and exc.errno == errno.EINVAL
+        ):
+            raise
         # A tracked cell can finish and persist its summary after the UI exits.
         sys.stdout = open(os.devnull, "w")
 
@@ -489,14 +495,16 @@ class Bridge:
         )
         try:
             folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-            with tempfile.NamedTemporaryFile(dir=folder, mode="w", delete=False) as f:
-                try:
+            f = tempfile.NamedTemporaryFile(dir=folder, mode="w", delete=False)
+            try:
+                with f:
                     json.dump(record, f, allow_nan=False, indent=2)
                     f.flush()
                     os.fsync(f.fileno())
-                    os.replace(f.name, folder / name)
-                finally:
-                    Path(f.name).unlink(missing_ok=True)
+                # Windows requires the writer to close before rename or cleanup.
+                os.replace(f.name, folder / name)
+            finally:
+                Path(f.name).unlink(missing_ok=True)
             self.previous = name
         except (OSError, TypeError, ValueError) as exc:
             self.previous = None

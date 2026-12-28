@@ -447,7 +447,11 @@ count=0""")
     records = until()
     failed = next(e["record"] for e in records if e["event"] == "history")
     assert failed["status"] == "error"
-    assert (path / failed["file"]).stat().st_mode & 0o777 == 0o600
+    saved = path / failed["file"]
+    assert json.loads(saved.read_bytes())["status"] == "error"
+    assert all(p.suffix == ".json" for p in path.iterdir())
+    if sys.platform != "win32":  # Windows stat does not report POSIX permissions.
+        assert saved.stat().st_mode & 0o777 == 0o600
 
 
 def test_history_failure_does_not_stop_kernel(kernel, tmp_path):
