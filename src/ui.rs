@@ -251,7 +251,8 @@ impl Axon {
         let code = c.kind() == "code";
         let selected = t.selection().contains(&i);
         let active = i == t.current;
-        let running = t.running == k;
+        let preparing = t.inflight.as_ref().is_some_and(|run| run.key == k) && t.running.is_empty();
+        let running = t.running == k || preparing;
         let border = if running {
             palette().gold
         } else if selected && carbon {
@@ -261,7 +262,9 @@ impl Axon {
         } else {
             palette().border
         };
-        let count = if running {
+        let count = if preparing {
+            "…".to_owned()
+        } else if running {
             "•".to_owned()
         } else {
             c.data["execution_count"]
@@ -1892,9 +1895,8 @@ impl Render for Axon {
                 r.child(label(
                     format!("●  {}", t.state),
                     match t.state.as_str() {
-                        "Busy" | "Starting" | "Recording" | "Inspecting" | "Training" => {
-                            palette().gold
-                        }
+                        "Busy" | "Starting" | "Preparing" | "Recording" | "Inspecting"
+                        | "Training" | "Tracking" => palette().gold,
                         "Idle" => palette().green,
                         _ => palette().sub,
                     },
@@ -2130,11 +2132,11 @@ impl Render for Axon {
                 "Input" | "Password" => t.prompt.as_deref().unwrap_or("Input"),
                 "Plot actions" => "No figures yet · Run a plotting cell or open the example",
                 "Export figure" => "Save original image · path relative to workspace",
-                "Interpreter path" => "Absolute path to a trusted Python executable",
+                "Interpreter path" => "Select a Python interpreter",
                 "New uv environment" => "New folder and optional Python version · e.g. .venv 3.13",
                 "New Python venv" => "New folder · uses the selected Python",
                 "Install packages" => "Trusted packages · e.g. numpy pandas==3.0.0",
-                "Switch Python?" => "Switching clears this notebook’s live variables",
+                "Switch Python?" => "Switch Python for this notebook?",
                 "Plot style" => "Plot style · applies to the next run",
 
                 "Visualize" => "Record",
@@ -2191,6 +2193,19 @@ impl Render for Axon {
                     })
                     .map(|r| if guard {
                         r.child(preflight::setup(d, &t.lens.vars, f32::from(w.viewport_size().height) - titlebar::inset(w), cx))
+                    } else if d.kind == "Interpreter path" {
+                        r.child(row().gap_2()
+                            .child(div().flex_1().min_w_0().child(Input::new(&d.field)))
+                            .child(hit("browse-python").flex_none().h(px(32.)).gap_2().bg(rgb(p.raised))
+                                .child(icon("folder-open", p.sub)).child("Browse…")
+                                .on_click(cx.listener(|s, _, w, cx| s.browse_python(w, cx)))))
+                            .child(label("Inspect runs the selected Python to read its packages. Choose a trusted environment.", p.sub).text_size(px(12.)))
+                            .child(row().justify_end().child(hit("inspect-python").bg(rgb(p.accent))
+                                .text_color(rgb(p.bg)).child("Inspect")
+                                .on_click(cx.listener(|s, _, w, cx| s.submit(None, w, cx)))))
+                    } else if d.kind == "Switch Python?" {
+                        r.child(label("This stops the current kernel and clears its live variables. Saved code and cell outputs stay in the notebook.", p.sub))
+                            .child(label(display_path(Path::new(&self.envs.selected)), p.text).truncate())
                     } else {
                         r.child(Input::new(&d.field))
                     })

@@ -1,4 +1,6 @@
 import json
+import runpy
+import shutil
 import subprocess
 import sys
 import threading
@@ -7,6 +9,26 @@ from pathlib import Path
 
 import psutil
 import pytest
+
+
+def test_git_revision_isolates_bridge_stdio(monkeypatch):
+    bridge = runpy.run_path(str(Path(__file__).parents[1] / "bridge.py"))
+    monkeypatch.setattr(shutil, "which", lambda name: "git")
+
+    def run(args, *, stdin, stdout, stderr, timeout, check, creationflags):
+        assert stdin == stderr == subprocess.DEVNULL
+        assert timeout == 2 and check
+        # A pipe can remain open in a Git descendant after a Windows timeout.
+        stdout.write(b"ab" * 20 + b"\r\n")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert bridge["git_revision"]() == "ab" * 20
+
+    def timeout(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", timeout)
+    assert bridge["git_revision"]() is None
 
 
 @contextmanager
