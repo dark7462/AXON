@@ -8,7 +8,8 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 
 - [x] Pin upstream GPUI through GPUI Kit, compile on Arch, verify IPC, dispatch and native windows.
 - [x] Build and run on Apple Silicon. Verify native pickers, Finder Trash, notebook saves, Python IPC, language tools, Git, terminal and CPU/MPS gradients. See [macOS verification](PROGRESS.md#apple-silicon).
-- [ ] Evaluate Intel Python and PyTorch availability and test an Intel desktop separately from Rust cross-compilation.
+- [x] Cross-compile for Intel and check wheel availability. The Python 3.13 Lens environment lacks an Intel PyTorch wheel.
+- [ ] Test the base notebook workflow on an Intel Mac before considering a separate build.
 - [x] Add tabs, explorer, outline, status, resizable side panels, commands, settings and Zen.
 - [x] Remove New, Open and Save from the tab row and keep Code and Markdown insertion in the notebook footer.
 - [x] Remove Run/Interrupt and Settings beside the Carbon environment selector while keeping cell Run and sidebar Settings.
