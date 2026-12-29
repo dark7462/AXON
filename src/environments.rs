@@ -52,7 +52,7 @@ impl Manager {
 }
 
 fn operation(root: &Path, request: &V) -> anyhow::Result<V> {
-    let mut command = kernel::python_command(kernel::bridge_python());
+    let mut command = kernel::bridge_command()?;
     command.args(["-I", "-c", include_str!("../python/environments.py")]);
     #[cfg(target_os = "macos")]
     if let Some(contents) = crate::macos::contents() {
