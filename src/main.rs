@@ -586,8 +586,12 @@ impl Axon {
                         .find(|t| t.id == id && t.generation == generation)
                     {
                         t.tx = None;
-                        t.live.disconnected(false);
-                        t.state = "Offline".into();
+                        // EOF without a final event must not leave pump() stuck
+                        // behind a cell that can never finish. Never replay it.
+                        if t.inflight.is_some() {
+                            s.message = "Kernel disconnected during execution. Check the cell before running it again.".into();
+                        }
+                        t.event(json!({"event":"crash"}));
                         cx.notify()
                     }
                 });
@@ -631,8 +635,12 @@ impl Axon {
             )
         }
         if let Err(e) = t.tx.as_ref().unwrap().try_send(m) {
-            self.current().inflight = None;
-            self.current().queue.clear();
+            let t = self.current();
+            if t.inflight.is_some() && t.running.is_empty() {
+                t.state = if t.pid == 0 { "Offline" } else { "Idle" }.into();
+            }
+            t.inflight = None;
+            t.queue.clear();
             self.message = format!("Kernel queue • {e}")
         }
     }

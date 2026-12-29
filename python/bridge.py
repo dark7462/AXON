@@ -68,6 +68,34 @@ def venv_base_python(python):
     return None
 
 
+def git_revision():
+    """Best-effort history metadata. Never share the bridge's command stream."""
+    try:
+        executable = shutil.which("git.exe" if os.name == "nt" else "git")
+        if not executable:
+            return None
+        # Git for Windows can launch another process. If it inherits a pipe,
+        # subprocess.run can block draining it even after the launcher times out.
+        # Wait only on the process, never on pipe EOF from descendants.
+        with tempfile.TemporaryFile() as output:
+            subprocess.run(
+                [executable, "rev-parse", "--verify", "HEAD"],
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+                timeout=2,
+                check=True,
+            )
+            output.seek(0)
+            revision = output.read(128).strip()
+            if re.fullmatch(rb"[0-9a-f]{40}|[0-9a-f]{64}", revision):
+                return revision.decode("ascii")
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
 class Bridge:
     def __init__(self):
         self.work = Queue(64)
@@ -428,27 +456,11 @@ class Bridge:
             return {"error": str(exc)}
 
     def start_record(self, m):
-        commit = None
-        try:
-            executable = shutil.which("git.exe" if os.name == "nt" else "git")
-            if not executable:
-                raise FileNotFoundError("Git unavailable")
-            git = subprocess.run(
-                [executable, "rev-parse", "--verify", "HEAD"],
-                capture_output=True,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-                text=True,
-                timeout=2,
-                check=True,
-            )
-            commit = git.stdout.strip()
-        except (OSError, subprocess.SubprocessError):
-            pass
         return dict(
             version=1,
             previous=self.previous,
             started_ns=time.time_ns(),
-            commit=commit,
+            commit=git_revision(),
             notebook=m.get("notebook"),
             cell=m["key"],
             mode=m.get("mode", "normal"),

@@ -8,12 +8,47 @@ pub struct Manager {
     pub open: bool,
     busy: bool,
     root: PathBuf,
-    selected: String,
+    pub(crate) selected: String,
     choices: V,
     info: V,
     uv: bool,
     status: String,
     filter: Option<Entity<InputState>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Switch {
+    Blocked(&'static str),
+    Confirm,
+    Ready,
+}
+
+impl Manager {
+    fn switch_state(&self, tab: &Tab, root: &Path) -> Switch {
+        if root != self.root {
+            return Switch::Blocked("The active project changed. Reopen Python environments.");
+        }
+        if !self.info["packages"]["ipykernel"].is_string() {
+            return Switch::Blocked("Install ipykernel in this environment to run notebooks.");
+        }
+        if tab.python == self.selected {
+            return Switch::Ready;
+        }
+        if tab.inflight.is_some()
+            || !tab.queue.is_empty()
+            || tab.live.attached()
+            || tab.prompt.is_some()
+        {
+            return Switch::Blocked(
+                "A cell is running. Wait for it to finish or interrupt it before switching.",
+            );
+        }
+        if tab.tx.is_some() && tab.pid != 0 {
+            Switch::Confirm
+        } else {
+            Switch::Ready
+        }
+    }
 }
 
 fn operation(root: &Path, request: &V) -> anyhow::Result<V> {
@@ -168,17 +203,70 @@ impl Axon {
         })
         .detach();
     }
-    fn activate_env(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn browse_python(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = self
+            .dialog
+            .as_ref()
+            .filter(|d| d.kind == "Interpreter path")
+        else {
+            return;
+        };
+        let field = dialog.field.clone();
+        let request = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select Python".into()),
+        });
+        cx.spawn_in(w, async move |weak, cx| {
+            let result = request.await;
+            let _ = weak.update_in(cx, |s, w, cx| {
+                if !s.envs.open || s.dialog.as_ref().is_none_or(|d| d.field != field) {
+                    return;
+                }
+                // A file picker can return any executable. Let the user review
+                // the path before running it, and preserve virtualenv symlinks.
+                field.update(cx, |input, cx| {
+                    match result {
+                        Ok(Ok(Some(paths))) => {
+                            if let Some(path) = paths.first() {
+                                input.set_value(ui::display_path(path), w, cx);
+                            }
+                        }
+                        Ok(Ok(None)) => {}
+                        _ => {
+                            input.set_placeholder("Picker unavailable. Paste a Python path.", w, cx)
+                        }
+                    }
+                    input.focus(w, cx);
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn switch_state(&self) -> Switch {
+        self.envs
+            .switch_state(self.tab(), &self.project_root(self.tab().path.as_deref()))
+    }
+    fn activate_env(&mut self, confirmed: bool, w: &mut Window, cx: &mut Context<Self>) {
+        match self.switch_state() {
+            Switch::Blocked(_) => return,
+            Switch::Confirm if !confirmed => {
+                self.prompt(
+                    "Switch Python?",
+                    vec!["Cancel".into(), "Stop kernel and switch".into()],
+                    "",
+                    w,
+                    cx,
+                );
+                self.focus.focus(w, cx);
+                return;
+            }
+            _ => {}
+        }
         let exe = self.envs.selected.clone();
-        if !self.envs.info["packages"]["ipykernel"].is_string() {
-            self.envs.status = "Inspect an interpreter with ipykernel first.".into();
-            return;
-        }
         let root = self.envs.root.clone();
-        if self.project_root(self.tab().path.as_deref()) != root || self.tab().inflight.is_some() {
-            self.envs.status = "Wait for the active run to finish and select its project.".into();
-            return;
-        }
         if self.tab().python != exe {
             let t = self.current();
             t.tx = None;
@@ -192,13 +280,19 @@ impl Axon {
         self.envs.open = false;
         cx.notify()
     }
-    pub fn env_submit(&mut self, kind: &str, value: &str, cx: &mut Context<Self>) {
+    pub fn env_submit(&mut self, kind: &str, value: &str, w: &mut Window, cx: &mut Context<Self>) {
         if !self.envs.open || self.envs.busy {
             return;
         }
         match kind {
             "Interpreter path" if !value.is_empty() => {
-                self.envs.selected = value.to_string();
+                // Windows Explorer's Copy as path includes double quotes.
+                let path = value.trim();
+                self.envs.selected = path
+                    .strip_prefix('"')
+                    .and_then(|s| s.strip_suffix('"'))
+                    .unwrap_or(path)
+                    .to_owned();
                 self.env_job("check", "", false, cx)
             }
             "New uv environment" | "New Python venv" if !value.is_empty() => {
@@ -213,7 +307,7 @@ impl Axon {
             {
                 self.env_job("remove", &value[7..], self.envs.uv, cx)
             }
-            "Switch Python?" if value == "Stop kernel and switch" => self.activate_env(cx),
+            "Switch Python?" if value == "Stop kernel and switch" => self.activate_env(true, w, cx),
             _ => {}
         }
     }
@@ -242,19 +336,7 @@ impl Axon {
             }
             "Interpreter path" | "Install packages" => self.prompt(action, vec![], "", w, cx),
             "Install plot stack" => self.env_job("bundle", "", self.envs.uv, cx),
-            "Use for project" => {
-                if self.tab().tx.is_some() && self.tab().python != self.envs.selected {
-                    self.prompt(
-                        "Switch Python?",
-                        vec!["Cancel".into(), "Stop kernel and switch".into()],
-                        "",
-                        w,
-                        cx,
-                    )
-                } else {
-                    self.activate_env(cx)
-                }
-            }
+            "Use for project" => self.activate_env(false, w, cx),
             _ => {}
         }
         cx.notify()
@@ -376,7 +458,7 @@ impl Axon {
             .child(button(
                 "Interpreter path",
                 "folder-open",
-                "Enter interpreter path",
+                "Select interpreter…",
                 false,
             ));
         let mut detail = col().flex_1().h_full().gap_3().p_4().child(
@@ -385,9 +467,15 @@ impl Axon {
                 .truncate(),
         );
         let mut ready = false;
+        let mut status = env.status.as_str();
         if let Some(packages) = env.info["packages"].as_object() {
             let writable = env.info["writable"] == true;
-            ready = packages.contains_key("ipykernel");
+            if !env.busy {
+                match self.switch_state() {
+                    Switch::Blocked(reason) => status = reason,
+                    _ => ready = true,
+                }
+            }
             let mut cards = row().gap_2().flex_none();
             for name in [
                 "ipykernel",
@@ -555,11 +643,11 @@ impl Axon {
                             .overflow_y_scroll()
                             .flex_1()
                             .child(
-                                label(env.status.clone(), if env.busy { p.cyan } else { p.sub })
+                                label(status.to_owned(), if env.busy { p.cyan } else { p.sub })
                                     .text_size(px(12.)),
                             ),
                     )
-                    .when(ready && !env.busy, |r| {
+                    .when(ready, |r| {
                         r.child(button("Use for project", "check", "Use for project", true))
                     }),
             );
@@ -573,6 +661,55 @@ impl Axon {
             })
             .child(panel.when(titlebar::windows_ui(), |p| p.occlude()))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Book, CellRun, Manager, Path, PathBuf, Switch, Tab, json};
+
+    #[test]
+    fn switching_tracks_the_current_run_and_requires_only_ipykernel() {
+        let root = PathBuf::from("project");
+        let mut manager = Manager {
+            root: root.clone(),
+            selected: "other".into(),
+            info: json!({"packages":{"ipykernel":"7.4.0"}}),
+            ..Default::default()
+        };
+        let mut tab = Tab::new(
+            1,
+            Book::default(),
+            None,
+            None,
+            "original".into(),
+            Default::default(),
+        );
+        assert_eq!(manager.switch_state(&tab, &root), Switch::Ready);
+        tab.tx = Some(async_channel::bounded(1).0);
+        tab.pid = 123;
+        tab.inflight = Some(CellRun {
+            key: tab.book.cells[0].key.clone(),
+            source: String::new(),
+            visualize: false,
+        });
+        assert!(matches!(
+            manager.switch_state(&tab, &root),
+            Switch::Blocked(_)
+        ));
+        tab.inflight = None;
+        assert_eq!(manager.switch_state(&tab, &root), Switch::Confirm);
+        assert!(matches!(
+            manager.switch_state(&tab, Path::new("other")),
+            Switch::Blocked(_)
+        ));
+        manager.selected = tab.python.clone();
+        assert_eq!(manager.switch_state(&tab, &root), Switch::Ready);
+        manager.info = json!({"packages":{}});
+        assert!(matches!(
+            manager.switch_state(&tab, &root),
+            Switch::Blocked(_)
+        ));
     }
 }
 

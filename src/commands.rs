@@ -184,6 +184,8 @@ impl Axon {
                     "Git find commit" => "Search loaded commits by subject, author or hash",
                     "New file" => "train.py",
                     "New folder" => "Folder name",
+                    "Interpreter path" if cfg!(windows) => r"C:\project\.venv\Scripts\python.exe",
+                    "Interpreter path" => "/path/to/.venv/bin/python",
                     "Commands" => "Type a command",
                     "Font family" => "Search installed fonts",
                     "Terminal shell" => "Search shells or enter a path",
@@ -255,6 +257,14 @@ impl Axon {
             .collect()
     }
     pub fn submit(&mut self, pick: Option<String>, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(d) = &self.dialog
+            && d.kind == "Interpreter path"
+            && pick.is_none()
+            && d.field.read(cx).value().trim().is_empty()
+        {
+            self.browse_python(w, cx);
+            return;
+        }
         if let Some(d) = &self.dialog
             && d.search.is_some()
         {
@@ -381,7 +391,7 @@ impl Axon {
                 )
             }
             "Interpreter path" | "New uv environment" | "New Python venv" | "Install packages"
-            | "Remove package" | "Switch Python?" => self.env_submit(kind, &value, cx),
+            | "Remove package" | "Switch Python?" => self.env_submit(kind, &value, w, cx),
             "Plot style" if d.options.contains(&value) => {
                 self.settings.plot_style = value;
                 if self.prefs.is_none() {
@@ -1007,9 +1017,7 @@ impl Axon {
                 if visualize {
                     t.lens.show_architecture();
                 }
-                if t.tx.is_none() {
-                    t.state = "Starting".into()
-                }
+                t.state = if t.pid == 0 { "Starting" } else { "Preparing" }.into();
                 self.send(task, cx);
                 break;
             }

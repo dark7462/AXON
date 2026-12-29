@@ -421,7 +421,14 @@ impl Tab {
             "starting" => self.state = "Starting".into(),
             "ready" => {
                 self.pid = msg["pid"].as_u64().unwrap_or(0);
-                self.state = "Idle".into();
+                // Jupyter is connected, but the submitted cell can still be
+                // waiting for pre-flight, plotting or run-history setup.
+                self.state = if self.inflight.is_some() {
+                    "Preparing"
+                } else {
+                    "Idle"
+                }
+                .into();
             }
             "busy" => {
                 self.lens.ml_stale = true;
