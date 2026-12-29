@@ -305,3 +305,52 @@ def test_signature_help(tmp_path):
     assert active(hints[9]).startswith("obj:")
     assert hints[10]["label"].startswith("Linear(in_features:")
     assert active(hints[10]).startswith("out_features:")
+
+
+def test_pyrefly_windows_scripts_fallback(tmp_path, monkeypatch):
+    import runpy
+    import sysconfig
+
+    find = runpy.run_path(str(root / "python/pyrefly_server.py"))["find_pyrefly"]
+    tools = tmp_path / "tools"
+    python = tmp_path / "python.exe"
+    scripts = tmp_path / "Scripts"
+    scripts.mkdir()
+    name = "pyrefly.exe"
+    (scripts / name).touch()
+    monkeypatch.setattr(
+        sysconfig, "get_path", lambda key: {"scripts": str(scripts)}[key]
+    )
+    assert find(tools, python, name) == scripts / name
+    (tmp_path / name).touch()
+    assert find(tools, python, name) == tmp_path / name
+    (tools / "bin").mkdir(parents=True)
+    (tools / "bin" / name).touch()
+    assert find(tools, python, name) == tools / "bin" / name
+
+
+def test_pyrefly_windows_watchdog():
+    # Exercise the hard exit in a disposable helper, never in pytest.
+    script = """
+import runpy, sys, threading
+server = runpy.run_path(sys.argv[1])["Server"]()
+finished = threading.Event()
+if sys.argv[2] == "recovered":
+    finished.set()
+server.expire(finished, grace=0.01)
+assert server.expired
+"""
+    for state, expected in [("recovered", 0), ("stuck", 1)]:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                script,
+                str(root / "python/pyrefly_server.py"),
+                state,
+            ],
+            capture_output=True,
+            timeout=10,
+        )
+        assert result.returncode == expected and not result.stderr, result.stderr

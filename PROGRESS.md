@@ -4,6 +4,8 @@ This local development release runs on the tested Arch Linux desktop. It is suit
 
 ## Beta preparation · 2026-12-29
 
+Adapted Pyrefly discovery and timeout recovery from [PR #11](https://github.com/karthik132007/AXON/pull/11). On Linux, 51 tool, Lens and bridge tests passed, including real kernels and plain PyTorch gradient comparisons. Windows path and timeout behavior was simulated. Native Windows verification remains open.
+
 - Removed Visualize beside Pre-flight. Offline `cargo check --locked` and formatting checks passed. Source checks confirmed Pre-flight, Live training and the Visualize shortcut remain. The updated toolbar has not been inspected in a running window.
 - Local Linux candidates only. The locked release build and `scripts/test.sh` passed 61 Rust tests with one ignored and 97 Python tests, including real kernels and gradient comparisons. The Rust run with Harper enabled passed all 62. Native recovery, private-bus chooser, editing, project, settings reopen and plot checks passed. The project smoke now waits for rendered settings bounds and checks each tab transition even with a scratch tab.
 - The save regression exits a child after the recovery copy, file preparation, replacement and commit. It models loss of the unsynced rename by restoring the old file and verifying recovery. In 100 consecutive runs the two competing writers produced one save and one recoverable conflict each time. Locks coordinate AXON writers only. This does not prove physical power-loss durability or long-session reliability.

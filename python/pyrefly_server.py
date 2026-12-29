@@ -22,7 +22,18 @@ TOOLS = (
 )
 NAME = "pyrefly.exe" if os.name == "nt" else "pyrefly"
 BUNDLED = (TOOLS / "bin" / NAME).is_file()
-PYREFLY = TOOLS / "bin" / NAME if BUNDLED else Path(sys.executable).with_name(NAME)
+
+
+def find_pyrefly(tools, executable, name):
+    for candidate in (tools / "bin" / name, executable.with_name(name)):
+        if candidate.is_file():
+            return candidate
+    # A base Windows installation puts console scripts in Scripts, while
+    # virtual environments normally put them next to python.exe.
+    return Path(sysconfig.get_path("scripts")) / name
+
+
+PYREFLY = find_pyrefly(TOOLS, Path(sys.executable), NAME)
 STUBS = TOOLS if BUNDLED else Path(sysconfig.get_path("purelib"))
 
 KINDS = {
@@ -231,11 +242,18 @@ def configure(folder, root, directory, python):
 class Server:
     expired = False
 
-    def expire(self):
+    def expire(self, finished, grace=2):
         self.expired = True
         proc = self.proc
         if proc is not None:
-            proc.kill()
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        # A stuck setup or inherited pipe can outlive the LSP process.
+        # EOF tells the Rust client to discard this helper and start a fresh one.
+        if not finished.wait(grace):
+            os._exit(1)
 
     def __init__(self):
         self.proc = None
@@ -451,7 +469,8 @@ if __name__ == "__main__":
     try:
         for request in sys.stdin:
             if sys.platform == "win32":
-                timer = threading.Timer(15, server.expire)
+                finished = threading.Event()
+                timer = threading.Timer(15, server.expire, args=(finished,))
                 server.expired = False
                 timer.start()
             else:
@@ -463,6 +482,7 @@ if __name__ == "__main__":
                 answer = {"info": str(exc)}
             finally:
                 if sys.platform == "win32":
+                    finished.set()
                     timer.cancel()
                     timer.join()
                     if server.expired:

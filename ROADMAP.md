@@ -15,6 +15,7 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 - [x] Add a multi-root explorer, native file and folder choosers, project and tab shortcuts, recursive expansion, safe file operations, workspace search and text editing.
 - [x] Integrate the Windows caption into the workspace toolbar with native window hit testing and preserve the controls in Zen and dialogs.
 - [x] Port local kernels, interpreter discovery, background tools, terminal sessions and project paths to Windows x64. Add portable ZIP and MSI setup scripts.
+- [ ] Verify Pyrefly discovery in a base Windows Python installation and confirm that completions resume after a stalled helper exits.
 - [ ] Run the integrated Windows CI job and test Setup on a clean Windows desktop. Verify per-user runtime setup, shortcuts, elevation, upgrades and removal. Sign Windows release builds.
 - [ ] Add native Windows Recycle Bin support and check Windows GPU reporting on hardware.
 - [ ] Verify dragging, Snap Layouts, minimize, maximize, restore and close prompts on a Windows desktop at mixed display scales.
