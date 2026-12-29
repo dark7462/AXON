@@ -116,6 +116,128 @@ impl Render for CellDrag {
             .rounded_sm()
     }
 }
+#[derive(Default)]
+pub struct ScrollMotion {
+    top: Option<ListOffset>,
+    pub(crate) settle: Option<Task<()>>,
+    last_move: Option<Instant>,
+    rows: std::collections::VecDeque<ScrollRow>,
+    syntax: Option<component::highlighter::SyntaxHighlighter>,
+    #[cfg(feature = "ui-smoke")]
+    pub(crate) previews: usize,
+}
+
+struct ScrollRow {
+    data: std::sync::Weak<V>,
+    source: SharedString,
+    numbers: SharedString,
+    lines: usize,
+    highlights: Vec<(std::ops::Range<usize>, HighlightStyle)>,
+    gutter: Pixels,
+}
+
+impl ScrollMotion {
+    #[cfg(feature = "ui-smoke")]
+    pub fn check_highlighting(settings: &Settings, w: &Window, cx: &App) {
+        let mut shared = Self::default();
+        for source in [
+            "x = 1",
+            "def café(x):\n    return '🙂'\n",
+            "# comment",
+            "",
+            "a = (",
+            "print(2)",
+        ] {
+            let cell = Cell::new("code", source);
+            let mut fresh = Self::default();
+            let expected = fresh.preview(&cell, settings, w, cx).unwrap();
+            let actual = shared.preview(&cell, settings, w, cx).unwrap();
+            assert_eq!(actual.highlights, expected.highlights, "{source:?}");
+        }
+    }
+
+    fn preview(
+        &mut self,
+        c: &Cell,
+        settings: &Settings,
+        w: &Window,
+        cx: &App,
+    ) -> Option<&ScrollRow> {
+        use component::{ActiveTheme, highlighter::SyntaxHighlighter, input::Rope};
+        if let Some(index) = self
+            .rows
+            .iter()
+            .position(|r| r.data.as_ptr() == Arc::as_ptr(&c.data))
+        {
+            return self.rows.get(index);
+        }
+        let source = c.source();
+        let lines = source.split('\n').count();
+        if source.len() > 4096 || lines > 32 || source.contains(['\t', '\r']) {
+            return None;
+        }
+        // Compiling a Python query per new row stalls the UI thread. Reuse
+        // the grammar, but replace the entire previous cell in the parse tree.
+        let syntax = self
+            .syntax
+            .get_or_insert_with(|| SyntaxHighlighter::new("python"));
+        let edit = syntax.tree().map(|tree| tree_sitter::InputEdit {
+            start_byte: 0,
+            old_end_byte: syntax.text().len(),
+            new_end_byte: source.len(),
+            start_position: tree_sitter::Point::new(0, 0),
+            old_end_position: tree.root_node().end_position(),
+            new_end_position: tree_sitter::Point::new(
+                lines - 1,
+                source
+                    .rsplit_once('\n')
+                    .map_or(source.len(), |(_, last)| last.len()),
+            ),
+        });
+        let highlights = if syntax.update(
+            edit,
+            &Rope::from(source.as_str()),
+            Some(Duration::from_millis(1)),
+        ) {
+            syntax.styles(&(0..source.len()), &*cx.theme().highlight_theme)
+        } else {
+            // A timed-out parser retains the old tree. Never paint it on a different cell.
+            self.syntax = None;
+            Vec::new()
+        };
+        if self.rows.len() >= 48 {
+            self.rows.pop_front();
+        }
+        #[cfg(feature = "ui-smoke")]
+        {
+            self.previews += 1;
+        }
+        // Match GPUI Kit's three-digit gutter, 6px inset, 6px gap and 18px fold area.
+        let font_id = w
+            .text_system()
+            .resolve_font(&font(settings.font_family.clone()));
+        let digit = ('0'..='9')
+            .map(|ch| {
+                w.text_system()
+                    .layout_width(font_id, px(settings.font_size), ch)
+            })
+            .fold(px(0.), Pixels::max);
+        self.rows.push_back(ScrollRow {
+            gutter: digit * 3.,
+            data: Arc::downgrade(&c.data),
+            source: source.into(),
+            numbers: (1..=lines)
+                .map(|n| n.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into(),
+            lines,
+            highlights,
+        });
+        self.rows.back()
+    }
+}
+
 pub struct Miniature {
     source: std::sync::Weak<V>,
     lines: Arc<Vec<(usize, u32)>>,
@@ -374,6 +496,63 @@ impl Axon {
                         self.markdown_cell(&c, cx)
                     }),
             )
+        } else if code
+            && !selected
+            && !self.settings.wrap
+            && !t.touched.contains(&k)
+            && self.motion.settle.is_some()
+            && let Some(preview) = self.motion.preview(&c, &self.settings, w, cx)
+        {
+            // Only fixed-height, untouched rows can skip editor layout during motion.
+            let fs = self.settings.font_size;
+            let lh = self.settings.line_height;
+            let text = StyledText::new(preview.source.clone())
+                .with_highlights(preview.highlights.iter().cloned());
+            let layout = text.layout().clone();
+            let family = self.settings.font_family.clone();
+            card = card.child(
+                row()
+                    .gap_0()
+                    .px_2()
+                    .py_2()
+                    .overflow_hidden()
+                    .h(px(preview.lines as f32 * fs * lh + 16.))
+                    .text_size(px(fs))
+                    .line_height(relative(lh))
+                    .font_family(family)
+                    .whitespace_nowrap()
+                    .cursor_text()
+                    .child(
+                        div()
+                            .flex_none()
+                            .ml(px(6.))
+                            .w(preview.gutter)
+                            .text_right()
+                            .text_color(rgb(palette().sub))
+                            .child(preview.numbers.clone()),
+                    )
+                    .child(div().ml(px(24.)).flex_none().child(text))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |s, event: &MouseDownEvent, w, cx| {
+                            cx.stop_propagation();
+                            let offset = layout
+                                .index_for_position(event.position)
+                                .unwrap_or_else(|ix| ix);
+                            let t = s.current();
+                            t.current = i;
+                            t.anchor = None;
+                            t.editing = true;
+                            if let Some(editor) = s.ensure_editor(i, w, cx) {
+                                editor.update(cx, |e, cx| {
+                                    e.set_selected_range(offset..offset, cx);
+                                    e.focus(w, cx);
+                                });
+                            }
+                            cx.notify();
+                        }),
+                    ),
+            );
         } else {
             let e = self.ensure_editor(i, w, cx).unwrap();
             let state = e.read(cx);
@@ -627,16 +806,24 @@ impl Axon {
         // Keep short notebooks together at the top. Use the same geometry
         // for painting, navigation and hover previews.
         let map_height = move |height: Pixels| height.min(px(38. * n as f32));
+        let stride = (n / 350).max(1);
         let mut cache = t.mini_cache.borrow_mut();
         let data = t
             .visible
             .iter()
-            .map(|&i| {
+            .enumerate()
+            .filter_map(|(j, &i)| {
                 let c = &t.book.cells[i];
-                let code = c.kind() == "code";
-                let status = if t.running == c.key {
+                let running = t.running == c.key;
+                let outputs = c.outputs();
+                let error = outputs.iter().any(|v| v["output_type"] == "error");
+                // Keep exceptional rows even when sampling a dense notebook.
+                if j % stride != 0 && i != t.current && !running && !error {
+                    return None;
+                }
+                let status = if running {
                     palette().gold
-                } else if c.outputs().iter().any(|v| v["output_type"] == "error") {
+                } else if error {
                     palette().red
                 } else if c.data["execution_count"].is_number() {
                     palette().green
@@ -650,6 +837,7 @@ impl Axon {
                 {
                     entry.lines.clone()
                 } else {
+                    let code = c.kind() == "code";
                     let lines = Arc::new(
                         c.source()
                             .lines()
@@ -681,7 +869,7 @@ impl Axon {
                     );
                     lines
                 };
-                (lines, status, !c.outputs().is_empty(), i == t.current)
+                Some((j, lines, status, !outputs.is_empty(), i == t.current))
             })
             .collect::<Vec<_>>();
         let go = move |s: &mut Self, y: Pixels, w: &mut Window, cx: &mut Context<Self>| {
@@ -748,89 +936,85 @@ impl Axon {
             .child(
                 canvas(
                     |_, _, _| (),
+                    // All minimap quads share a layer, so GPUI can order the map
+                    // against the rest of the scene once instead of per line.
                     move |bounds, _, w, _| {
-                        let step = map_height(bounds.size.height) / n as f32;
-                        let width = bounds.size.width;
-                        let top = list.logical_scroll_top().item_ix;
-                        let mut end = top;
-                        while end < n
-                            && list
-                                .bounds_for_item(end)
-                                .is_some_and(|b| b.origin.y < bounds.bottom())
-                        {
-                            end += 1
-                        }
-                        let rect = Bounds::new(
-                            bounds.origin + point(px(0.), step * top as f32),
-                            size(width, (step * (end - top).max(1) as f32).max(px(3.))),
-                        );
-                        w.paint_quad(fill(rect, rgb(palette().paper)));
-                        w.paint_quad(fill(
-                            Bounds::new(rect.origin, size(width, px(1.))),
-                            rgb(palette().border),
-                        ));
-                        w.paint_quad(fill(
-                            Bounds::new(
-                                point(rect.origin.x, rect.bottom() - px(1.)),
-                                size(width, px(1.)),
-                            ),
-                            rgb(palette().border),
-                        ));
-                        let stride = (n / 350).max(1);
-                        for (j, (lines, status, output, active)) in data.iter().enumerate() {
-                            if j % stride != 0
-                                && !*active
-                                && *status != palette().red
-                                && *status != palette().gold
+                        w.paint_layer(|w| {
+                            let step = map_height(bounds.size.height) / n as f32;
+                            let width = bounds.size.width;
+                            let top = list.logical_scroll_top().item_ix;
+                            let mut end = top;
+                            while end < n
+                                && list
+                                    .bounds_for_item(end)
+                                    .is_some_and(|b| b.origin.y < bounds.bottom())
                             {
-                                continue;
+                                end += 1
                             }
-                            let p = bounds.origin + point(px(0.), step * j as f32);
-                            let mut paint =
-                                |x: f32, y: Pixels, b: Pixels, h: Pixels, color: u32| {
-                                    w.paint_quad(fill(
-                                        Bounds::new(p + point(px(x), y), size(b, h)),
-                                        rgb(color),
-                                    ))
-                                };
-                            if *active {
-                                paint(0., px(0.), width, step.min(px(45.)), palette().selected)
-                            }
-                            paint(0., px(0.), px(2.), step.min(px(34.)), *status);
-                            if step <= px(3.)
-                                && let Some((n, color)) = lines.first()
-                            {
-                                paint(
-                                    5.,
-                                    px(0.),
-                                    (width - px(8.)) * (*n as f32 / 48.),
-                                    (step * stride as f32).max(px(0.75)),
-                                    *color,
-                                )
-                            }
-                            for (l, (len, color)) in lines.iter().enumerate() {
-                                let y = px(3. + l as f32 * 3.);
-                                if y >= step {
-                                    break;
+                            let rect = Bounds::new(
+                                bounds.origin + point(px(0.), step * top as f32),
+                                size(width, (step * (end - top).max(1) as f32).max(px(3.))),
+                            );
+                            w.paint_quad(fill(rect, rgb(palette().paper)));
+                            w.paint_quad(fill(
+                                Bounds::new(rect.origin, size(width, px(1.))),
+                                rgb(palette().border),
+                            ));
+                            w.paint_quad(fill(
+                                Bounds::new(
+                                    point(rect.origin.x, rect.bottom() - px(1.)),
+                                    size(width, px(1.)),
+                                ),
+                                rgb(palette().border),
+                            ));
+                            for &(j, ref lines, status, output, active) in &data {
+                                let p = bounds.origin + point(px(0.), step * j as f32);
+                                let mut paint =
+                                    |x: f32, y: Pixels, b: Pixels, h: Pixels, color: u32| {
+                                        w.paint_quad(fill(
+                                            Bounds::new(p + point(px(x), y), size(b, h)),
+                                            rgb(color),
+                                        ))
+                                    };
+                                if active {
+                                    paint(0., px(0.), width, step.min(px(45.)), palette().selected)
                                 }
-                                paint(
-                                    6.,
-                                    y,
-                                    (width - px(9.)) * (*len as f32 / 48.),
-                                    px(1.5),
-                                    *color,
-                                )
+                                paint(0., px(0.), px(2.), step.min(px(34.)), status);
+                                if step <= px(3.)
+                                    && let Some((n, color)) = lines.first()
+                                {
+                                    paint(
+                                        5.,
+                                        px(0.),
+                                        (width - px(8.)) * (*n as f32 / 48.),
+                                        (step * stride as f32).max(px(0.75)),
+                                        *color,
+                                    )
+                                }
+                                for (l, (len, color)) in lines.iter().enumerate() {
+                                    let y = px(3. + l as f32 * 3.);
+                                    if y >= step {
+                                        break;
+                                    }
+                                    paint(
+                                        6.,
+                                        y,
+                                        (width - px(9.)) * (*len as f32 / 48.),
+                                        px(1.5),
+                                        *color,
+                                    )
+                                }
+                                if output && step > px(10.) {
+                                    paint(
+                                        6.,
+                                        step.min(px(35.)) - px(3.),
+                                        width * 0.6,
+                                        px(2.),
+                                        palette().comment,
+                                    )
+                                }
                             }
-                            if *output && step > px(10.) {
-                                paint(
-                                    6.,
-                                    step.min(px(35.)) - px(3.),
-                                    width * 0.6,
-                                    px(2.),
-                                    palette().comment,
-                                )
-                            }
-                        }
+                        })
                     },
                 )
                 .size_full(),
@@ -977,6 +1161,57 @@ impl Axon {
 }
 impl Render for Axon {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let top = self.tab().list.logical_scroll_top();
+        if self.rendered_tab != self.tab().id {
+            self.motion = ScrollMotion::default();
+            if !self.tab().is_text() {
+                let tab = self.tab().id;
+                cx.spawn(async move |weak, cx| {
+                    let syntax = cx
+                        .background_executor()
+                        .spawn(async { component::highlighter::SyntaxHighlighter::new("python") })
+                        .await;
+                    let _ = weak.update(cx, |s, _| {
+                        if s.tab().id == tab && s.motion.syntax.is_none() {
+                            s.motion.syntax = Some(syntax);
+                        }
+                    });
+                })
+                .detach();
+            }
+        }
+        if self
+            .motion
+            .top
+            .replace(top)
+            .is_some_and(|previous| previous != top)
+        {
+            // One timer per gesture. New wheel ticks only move the deadline.
+            self.motion.last_move = Some(Instant::now());
+            if self.motion.settle.is_none() {
+                self.motion.settle = Some(cx.spawn(async move |weak, cx| {
+                    let idle = Duration::from_millis(100);
+                    let mut wait = idle;
+                    loop {
+                        cx.background_executor().timer(wait).await;
+                        let Ok(Some(remaining)) = weak.update(cx, |s, cx| {
+                            if let Some(last) = s.motion.last_move
+                                && let Some(left) = idle.checked_sub(last.elapsed())
+                            {
+                                return Some(left);
+                            }
+                            s.motion.rows.clear();
+                            s.motion.settle = None;
+                            cx.notify();
+                            None
+                        }) else {
+                            break;
+                        };
+                        wait = remaining;
+                    }
+                }));
+            }
+        }
         // An asynchronous file open can replace an editor that still holds focus.
         if self.rendered_tab != self.tab().id {
             self.rendered_tab = self.tab().id;
@@ -1052,6 +1287,7 @@ impl Render for Axon {
                 cx,
             )
         }
+        let parameter_hints = self.parameter_hints(w, cx);
         let t = self.tab();
         let current = t.current;
         let p = palette();
@@ -1278,16 +1514,6 @@ impl Render for Axon {
             })
             .child(button("Restart", "rotate-cw", "", p.sub, cx))
             .child(div().mx_1().h(px(16.)).w(px(1.)).bg(rgb(p.border)))
-            .child(
-                button(
-                    "Visualize",
-                    "workflow",
-                    if available < 480. { "" } else { "Visualize" },
-                    if carbon { p.text } else { p.purple },
-                    cx,
-                )
-                .when(carbon, |r| r.bg(rgb(p.raised)).rounded(px(6.))),
-            )
             .when(available > 390., |r| {
                 let study = &t.lens.study;
                 let state = t
@@ -1332,15 +1558,6 @@ impl Render for Axon {
                     )
                     .when(t.live.attached(), |b| b.bg(rgba((color << 8) | 28))),
                 )
-            })
-            .when(available > 550., |r| {
-                r.child(button(
-                    "Plots",
-                    "chart-line",
-                    if available > 880. { "Plots" } else { "" },
-                    p.number,
-                    cx,
-                ))
             })
             .child(div().flex_1())
             .when(available > 470., |r| {
@@ -1770,6 +1987,13 @@ impl Render for Axon {
                     s.open(path.clone(), cx)
                 }
             }))
+            .capture_action(cx.listener(|s, _: &component::input::Escape, w, cx| {
+                if !s.completion_open(w, cx) && s.signature.dismiss() {
+                    cx.stop_propagation();
+                    w.prevent_default();
+                    cx.notify();
+                }
+            }))
             .capture_action(cx.listener(|s, _: &component::input::Search, w, cx| {
                 // Editors handle Ctrl+F before raw key events reach the window.
                 if s.dialog.as_ref().is_some_and(|d| d.search.is_some()) {
@@ -1850,7 +2074,7 @@ impl Render for Axon {
         } else if !self.zen {
             root = root.child(top)
         }
-        root = root.child(body).child(status);
+        root = root.child(body).child(status).children(parameter_hints);
         if self.zen && !integrated {
             root = root.child(div().absolute().top_1().right_2().child(button(
                 "Zen",

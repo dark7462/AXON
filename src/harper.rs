@@ -15,6 +15,7 @@ struct Finding {
 pub struct Harper {
     server: Arc<Mutex<Option<server::Server>>>,
     task: Option<Task<()>>,
+    release: Option<Task<()>>,
     active: Option<(Entity<EditorState>, u64, &'static str)>,
     results: Vec<Finding>,
     actions: HashMap<String, (std::ops::Range<usize>, Option<String>)>,
@@ -27,7 +28,7 @@ impl Tab {
         if !self.is_text() {
             return match self.book.cells.get(self.current)?.kind() {
                 "markdown" if self.editing => Some("markdown"),
-                "code" => Some("python"),
+                "code" if self.editing => Some("python"),
                 _ => None,
             };
         }
@@ -133,6 +134,13 @@ impl Axon {
     // Only the current source editor is analyzed. Dropping the previous task
     // cancels its debounce and prevents any late result reaching a new buffer.
     pub fn update_harper(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.harper && self.harper.release.take().is_some() {
+            // Detach even a busy server. Its last outstanding check will drop it.
+            let old = std::mem::take(&mut self.harper.server);
+            cx.background_executor()
+                .spawn(async move { drop(old) })
+                .detach();
+        }
         let target = self.writing_target();
         if self.harper.active == target {
             return;
@@ -157,6 +165,13 @@ impl Axon {
             return;
         }
         let server = h.server.clone();
+        // Keep suggestions in the editor, but release the worker after inactivity.
+        let idle_server = server.clone();
+        let idle = cx.background_executor().timer(Duration::from_secs(120));
+        h.release = Some(cx.background_executor().spawn(async move {
+            idle.await;
+            idle_server.lock().unwrap().take();
+        }));
         h.pending = true;
         h.task = Some(cx.spawn(async move |weak, cx| {
             cx.background_executor()
@@ -166,11 +181,15 @@ impl Axon {
             let result = cx
                 .background_executor()
                 .spawn(async move {
+                    let source = source.to_string();
+                    if !has_prose(language, &source) {
+                        return Ok(Vec::new());
+                    }
                     let mut slot = server.lock().unwrap();
                     if slot.is_none() {
                         *slot = Some(server::Server::start()?);
                     }
-                    let result = slot.as_mut().unwrap().check(language, &source.to_string());
+                    let result = slot.as_mut().unwrap().check(language, &source);
                     if result.is_err() {
                         *slot = None
                     }
@@ -277,5 +296,33 @@ impl Axon {
                 e.replace_text_in_range(None, &fix, w, cx);
             }
         });
+    }
+}
+
+// A conservative prefilter. Harper still parses comments and docstrings itself.
+fn has_prose(language: &str, source: &str) -> bool {
+    if source.trim().is_empty() {
+        return false;
+    }
+    language != "python"
+        || source.contains('#')
+        || source.contains(r#"""""#)
+        || source.contains("'''")
+        || source
+            .lines()
+            .any(|line| line.trim_start().starts_with(['\'', '"']))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_prose;
+    #[test]
+    fn skip_plain_code_without_losing_prose() {
+        assert!(!has_prose("python", "x = 42\nprint(x)"));
+        assert!(!has_prose("markdown", "  "));
+        assert!(has_prose("python", "x = 1 # hello"));
+        assert!(has_prose("python", "def f():\n    'A sentence.'"));
+        assert!(has_prose("python", "r'''Docstring'''"));
+        assert!(has_prose("markdown", "A sentence."));
     }
 }

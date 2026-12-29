@@ -32,6 +32,7 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
             view.update(cx, |s, cx| {
                 // A maximized window can stay the same size on a small desktop.
                 // Use the sidebar to guarantee two distinct wrapping widths.
+                ui::ScrollMotion::check_highlighting(&s.settings, w, cx);
                 s.side = 0;
                 s.mini = false;
                 if s.tab().path.is_none() {
@@ -91,7 +92,19 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
         .unwrap();
         cx.background_executor().timer(wait(320)).await;
         cx.update(|_, cx| {
-            let t = view.read(cx).tab();
+            let s = view.read(cx);
+            let t = s.tab();
+            if t.path.is_none() {
+                assert!(s.motion.previews > 0, "wheel skipped preview rendering");
+                assert!(
+                    s.motion.settle.is_none(),
+                    "editors did not return after scrolling"
+                );
+                assert!(t.editors.contains_key(&t.book.cells[1].key));
+            }
+            assert!(s.pyrefly.requested(), "Pyrefly should start on open");
+            assert!(s.harper_status().is_none());
+            assert!(s.shape_target.is_some());
             let editor = t.editors[&t.book.cells[t.current].key].read(cx);
             eprintln!(
                 "SCROLL WIDE {:?} inner {:?}",
@@ -157,7 +170,22 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
             });
         })
         .unwrap();
-        cx.background_executor().timer(wait(500)).await;
+        // Wait for the first wrapped layout rather than assuming a fixed
+        // delay is enough for the new editor to be measured.
+        for _ in 0..100 {
+            if cx
+                .update(|_, cx| {
+                    let t = view.read(cx).tab();
+                    t.editors
+                        .get(&t.book.cells[0].key)
+                        .is_some_and(|e| e.read(cx).display_map().display_row_count() > 1)
+                })
+                .unwrap()
+            {
+                break;
+            }
+            cx.background_executor().timer(wait(50)).await;
+        }
         let wide = cx
             .update(|w, cx| {
                 let t = view.read(cx).tab();

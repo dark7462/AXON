@@ -1,5 +1,6 @@
 """Persistent Pyrefly LSP session for one AXON window. No notebook execution."""
 
+import errno
 import io
 import json
 import os
@@ -54,6 +55,77 @@ def in_literal(source, position):
     except IndentationError:
         pass
     return False
+
+
+def call_name(source, position):
+    # Pyrefly may still return the previous call when the caret has passed ')'.
+    calls = []
+    name = ""
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(source).readline):
+            if token.start >= position:
+                break
+            if token.type == tokenize.COMMENT and token.end >= position:
+                return None
+            if token.type == tokenize.OP:
+                if token.string == "(":
+                    calls.append(name)
+                elif token.string == ")" and calls:
+                    calls.pop()
+            name = token.string if token.type == tokenize.NAME else ""
+    except (tokenize.TokenError, IndentationError):
+        # Incomplete statements are normal while typing.
+        pass
+    return calls[-1] if calls else None
+
+
+def signature_help(result, callable_name):
+    signatures = (result or {}).get("signatures", [])
+    if not signatures:
+        return {"signature": None}
+    index = result.get("activeSignature") or 0
+    sig = signatures[index if 0 <= index < len(signatures) else 0]
+    label = sig["label"].removesuffix(": ...")
+    active = sig.get("activeParameter", result.get("activeParameter"))
+    start = end = 0
+    cursor = label.find("(") + 1
+    for i, param in enumerate(sig.get("parameters", [])):
+        name = param["label"]
+        if isinstance(name, list):
+            # LSP label offsets count UTF-16 code units.
+            encoded = label.encode("utf-16-le")
+            left, right = (len(encoded[: n * 2].decode("utf-16-le")) for n in name)
+        else:
+            left = label.find(name, cursor)
+            if left < 0:
+                continue
+            right = left + len(name)
+        # Pyrefly includes the receiver in some labels but omits it from
+        # the actual parameter list for bound methods and constructors.
+        if (
+            i == 0
+            and isinstance(name, str)
+            and label[cursor:left].startswith(("self:", "cls:"))
+            and label[cursor:left].rstrip().endswith(",")
+        ):
+            label = label[:cursor] + label[left:]
+            right -= left - cursor
+            left = cursor
+        if i == active:
+            start, end = left, right
+            break
+        cursor = right
+    if label.startswith("(") and callable_name:
+        label = callable_name + label
+        start += len(callable_name)
+        end += len(callable_name)
+    return {
+        "signature": {
+            "label": label,
+            "start": len(label[:start].encode()),
+            "end": len(label[:end].encode()),
+        }
+    }
 
 
 def suggestions(result, current, row, col):
@@ -309,10 +381,17 @@ class Server:
         return dict(hints=hints[:256], diagnostics=errors[:100])
 
     def analyze(self, q):
+        if q["action"] == "Warm":
+            self.start((q["root"], q.get("directory", q["root"]), q["python"]))
+            return {"ready": True}
         cells = q["cells"]
         row, col = q["line"], q["col"]
         current = cells[-1].split("\n")[row]
         hover = q["action"] == "Hover"
+        signature = q["action"] == "Signature"
+        callable_name = call_name(cells[-1], (row + 1, col)) if signature else None
+        if signature and callable_name is None:
+            return {"signature": None}
         if q["action"] == "Complete" and in_literal(cells[-1], (row + 1, col)):
             return {"items": []}
         self.start((q["root"], q.get("directory", q["root"]), q["python"]))
@@ -338,6 +417,14 @@ class Server:
             "line": row + sum(c.count("\n") + 2 for c in cells[:-1]),
             "character": len(current[:col].encode("utf-16-le")) // 2,
         }
+        if signature:
+            return signature_help(
+                self.call(
+                    "textDocument/signatureHelp",
+                    {"textDocument": {"uri": self.uri}, "position": position},
+                ),
+                callable_name,
+            )
         method = "textDocument/hover" if hover else "textDocument/completion"
         result = self.call(
             method, {"textDocument": {"uri": self.uri}, "position": position}
@@ -383,6 +470,17 @@ if __name__ == "__main__":
                         answer = {"info": "Pyrefly timed out"}
                 else:
                     signal.alarm(0)
-            print(json.dumps(answer), flush=True)
+            try:
+                print(json.dumps(answer), flush=True)
+            except OSError as exc:
+                # The window can disappear during analysis. Still close the LSP
+                # in finally, and avoid a second flush on interpreter shutdown.
+                if not isinstance(exc, BrokenPipeError) and not (
+                    os.name == "nt" and exc.errno == errno.EINVAL
+                ):
+                    raise
+                with open(os.devnull, "w") as sink:
+                    os.dup2(sink.fileno(), sys.stdout.fileno())
+                break
     finally:
         server.close()

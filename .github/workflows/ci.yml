@@ -58,5 +58,8 @@ jobs:
           fi
       - name: Check native Windows file and folder pickers
         run: ./scripts/smoke-chooser.ps1
-      - name: Build the portable archive and unsigned Windows installer
-        run: ./scripts/build-setup.ps1
+      - name: Build and test the portable archive and unsigned Windows installer
+        if: ${{ !cancelled() }}
+        env:
+          AXON_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./scripts/build-setup.ps1 -CheckInstall

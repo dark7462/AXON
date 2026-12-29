@@ -5,6 +5,8 @@ $ErrorActionPreference = 'Stop'
 Add-Type -Namespace AxonSmoke -Name Picker -MemberDefinition @"
 [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError=true)]
 public static extern bool PostMessageW(System.IntPtr hwnd, uint msg, System.IntPtr w, System.IntPtr l);
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)]
+public static extern System.IntPtr SendMessageTimeout(System.IntPtr hwnd, uint msg, System.IntPtr w, string text, uint flags, uint timeout, out System.IntPtr result);
 "@
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -43,11 +45,31 @@ try {
             if ($win) {
                 $controls = $win.FindAll([TreeScope]::Descendants,[Condition]::TrueCondition)
                 $label = if ($target -eq $file) {'Open File'} else {'Open Folder'}
-                $ok = $controls | Where-Object {$_.Current.AutomationId -eq '1' -and $_.Current.Name -eq $label}
+                $ok = $controls | Where-Object {
+                    $_.Current.AutomationId -eq '1' -and $_.Current.Name -eq $label
+                } | Select-Object -First 1
+                $edit = $controls | Where-Object {
+                    $_.Current.ProcessId -eq $app.Id -and $_.Current.AutomationId -in '1148','1152' -and
+                    $_.Current.ClassName -eq 'Edit' -and $_.Current.IsEnabled -and !$_.Current.IsOffscreen
+                } | Select-Object -First 1
             }
-        } until ($win -and $ok)
-        $edit = $controls | Where-Object {$_.Current.AutomationId -in '1148','1152' -and $_.Current.ClassName -eq 'Edit'}
-        $edit.GetCurrentPattern([ValuePattern]::Pattern).SetValue($target)
+        } until ($win -and $ok -and $edit)
+        $value = $null
+        if ($edit.TryGetCurrentPattern([ValuePattern]::Pattern, [ref]$value) -and !$value.Current.IsReadOnly) {
+            $value.SetValue($target)
+        } else {
+            # Some shell dialogs expose a native Edit without UIA ValuePattern.
+            # Send WM_SETTEXT to that control only, with a bounded wait.
+            $handle = $edit.Current.NativeWindowHandle
+            $result = [IntPtr]::Zero
+            if (!$handle -or [AxonSmoke.Picker]::SendMessageTimeout(
+                $handle, 0xC, 0, $target, 2, 2000, [ref]$result) -eq [IntPtr]::Zero -or !$result.ToInt64()) {
+                throw "Could not set the $label path"
+            }
+        }
+        while (!$ok.Current.IsEnabled -and $timer.Elapsed.TotalSeconds -lt 10) {
+            Start-Sleep -Milliseconds 30
+        }
         # BM_CLICK targets this dialog button without global keystrokes.
         if (!$ok.Current.IsEnabled -or !$ok.Current.NativeWindowHandle -or
             ![AxonSmoke.Picker]::PostMessageW($ok.Current.NativeWindowHandle, 0xF5, 0, 0)) {

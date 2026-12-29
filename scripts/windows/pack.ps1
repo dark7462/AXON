@@ -62,7 +62,7 @@ foreach ($folder in $folders.Keys) {
         Add-SetupFile $folders[$folder] $file.FullName $file.Name
     }
 }
-foreach ($name in 'LICENSE','README.md') { Add-SetupFile APP "$stage/$name" $name }
+foreach ($name in 'LICENSE','README.md','GUIDE.md') { Add-SetupFile APP "$stage/$name" $name }
 foreach ($name in 'LICENSE-MIT','LICENSE-APACHE') { Add-SetupFile NOTICES "$licenses/$name" "uv-$name.txt" }
 'AXON Setup runtime-313' | Set-Content "$work/installed.txt"
 Add-SetupFile DATA "$work/installed.txt" installed.txt
@@ -97,6 +97,6 @@ try {
     $icon = [Drawing.Icon]::ExtractAssociatedIcon("$stage/bin/axon.exe")
     $stream = [IO.File]::Create("$work/axon.ico")
     try { $icon.Save($stream) } finally { $stream.Dispose(); $icon.Dispose() }
-    & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /win32icon:axon.ico '/out:AXON Setup.exe' /resource:AXON.msi,app "/resource:$uv,uv" "/resource:$stage/share/axon/pyproject.toml,project" $source
-    Get-FileHash -LiteralPath "$work/AXON Setup.exe" | Format-List Path,Hash
+    & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /win32icon:axon.ico '/out:AXON Setup.exe' '/resource:AXON.msi,app' "/resource:$uv,uv" "/resource:$stage/share/axon/pyproject.toml,project" $source
+    Get-FileHash -LiteralPath "$work/AXON Setup.exe" | Format-List -Property @('Path', 'Hash')
 } finally { Pop-Location }

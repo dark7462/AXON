@@ -21,7 +21,7 @@ Copy-Item -LiteralPath $harper -Destination "$stage/lib/axon"
 Copy-Item -LiteralPath 'python/pyproject.toml' -Destination "$stage/share/axon"
 Copy-Item -LiteralPath "$PSScriptRoot/setup-runtime.ps1" -Destination $stage
 Copy-Item -LiteralPath "$PSScriptRoot/Setup AXON.cmd" -Destination $stage
-Copy-Item -LiteralPath LICENSE, README.md, PROGRESS.md, ROADMAP.md -Destination $stage
+Copy-Item -LiteralPath @('LICENSE', 'README.md', 'GUIDE.md', 'PROGRESS.md', 'ROADMAP.md') -Destination $stage
 foreach ($file in 'fonts/OFL.txt', 'fonts/AUTHORS.txt', 'licenses/Harper-APACHE.txt',
                    'licenses/Alacritty-APACHE.txt', 'licenses/Symbols-MIT.txt') {
     Copy-Item -LiteralPath "assets/$file" -Destination "$stage/share/licenses/axon"
@@ -30,11 +30,11 @@ foreach ($file in 'fonts/OFL.txt', 'fonts/AUTHORS.txt', 'licenses/Harper-APACHE.
 # Only ship the tracked examples from HEAD, even in a modified checkout.
 $previous = $env:AXON_EXAMPLES_DIR
 try {
-    git -c core.autocrlf=false archive --format=zip -o "$work/examples.zip" HEAD -- examples
+    git -c 'core.autocrlf=false' archive '--format=zip' -o "$work/examples.zip" HEAD '--' examples
     [IO.Compression.ZipFile]::ExtractToDirectory("$work/examples.zip", $work.FullName)
     $env:AXON_EXAMPLES_DIR = "$work/examples"
     # include_bytes! in commands.rs also embeds examples at compile time.
-    Copy-Item -LiteralPath Cargo.toml, Cargo.lock, build.rs, axon.rc, src, crates, assets -Destination $work.FullName -Recurse
+    Copy-Item -LiteralPath @('Cargo.toml', 'Cargo.lock', 'build.rs', 'axon.rc', 'src', 'crates', 'assets') -Destination $work.FullName -Recurse
     [IO.Directory]::CreateDirectory("$work/python") | Out-Null
     Copy-Item -Path 'python/*.py' -Destination "$work/python"
     # Give this build a distinct Cargo fingerprint and omit the staging path from diagnostics.
@@ -49,4 +49,4 @@ try {
 $archive = "$stage.zip"
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, $archive, 'Optimal', $true)
 if ($PassThru) { return $stage }
-Get-FileHash -LiteralPath $archive | Format-List Path, Hash
+Get-FileHash -LiteralPath $archive | Format-List -Property @('Path', 'Hash')

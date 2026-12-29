@@ -2,6 +2,15 @@
 
 This local development release runs on the tested Arch Linux desktop. It is suitable for evaluating real notebooks on copies of your files. The complete research IDE described in the brief remains unfinished.
 
+## Beta preparation · 2026-12-29
+
+- Removed Visualize beside Pre-flight. Offline `cargo check --locked` and formatting checks passed. Source checks confirmed Pre-flight, Live training and the Visualize shortcut remain. The updated toolbar has not been inspected in a running window.
+- Local Linux candidates only. The locked release build and `scripts/test.sh` passed 61 Rust tests with one ignored and 97 Python tests, including real kernels and gradient comparisons. The Rust run with Harper enabled passed all 62. Native recovery, private-bus chooser, editing, project, settings reopen and plot checks passed. The project smoke now waits for rendered settings bounds and checks each tab transition even with a scratch tab.
+- The save regression exits a child after the recovery copy, file preparation, replacement and commit. It models loss of the unsynced rename by restoring the old file and verifying recovery. In 100 consecutive runs the two competing writers produced one save and one recoverable conflict each time. Locks coordinate AXON writers only. This does not prove physical power-loss durability or long-session reliability.
+- The Linux archive and Arch build 9 were extracted under isolated prefixes. Eight notebooks matched Git HEAD, Harper 3.4.0 and Pyrefly 1.5.3 ran, and kernels used the portable Python 3.13 and system Python 3.14 respectively. The portable kernel checked a PyTorch gradient. Both apps rendered temporary ML lesson copies without changing them. An isolated pacman database exercised build 8 to 9 and removal with dependency checks skipped and file ownership warnings under fakeroot.
+- Initial offline checks used cached NumPy 2.5.5 and locally reconstructed Pyrefly wheels while downloads were pending. The registry downloads later completed, including NumPy 2.6.0 and Pyrefly 1.5.3. The downloaded Pyrefly binary matched the local copy. Use `scripts/check-linux-release.sh` on an Arch desktop to rebuild and check both packages. A clean machine without a warmed dependency cache remains unverified.
+- [Windows CI on the previous revision](https://github.com/karthik132007/AXON/actions/runs/52340270384/job/161881509594) failed on an unsupported UI Automation pattern. The picker script now checks capability and can set the native edit control directly. The hosted build is configured to test portable setup, MSI installation, shortcuts, repair and removal even after a picker failure. All seven PowerShell files passed Tree-sitter syntax parsing. These changes still need a Windows run, interactive Setup and upgrade testing. Nothing has been published.
+
 ## Windows x64 integration · 2026-12-28
 
 - Adapted the local Windows work from [Vijayapardhu's PR #5](https://github.com/karthik132007/AXON/pull/5) at `f716f46` to the current workspace. Kept the existing caption, icon, settings, search, automatic Lens selection and live dashboard. Colab and Drive remain separate.
@@ -107,7 +116,7 @@ The working tree includes untracked build inputs such as `assets/symbols.json`, 
 
 From the checkout, run `./scripts/setup.sh`, then `cargo run --release`. On this workstation the private environment and release binary have already been built. For the manual PyTorch workflow run `target/release/axon examples/makemore.ipynb`, select the first code cell and press Ctrl+Shift+V. Autosave is on. Use a copy to keep the sample unchanged.
 
-See [README](README.md) for Linux dependencies, environment selection, commands, recovery and removal. The [architecture notes](docs/architecture.md) describe design choices and [the roadmap](ROADMAP.md) lists remaining work.
+See [the user guide](GUIDE.md) for Linux dependencies, environment selection, commands, recovery and removal. The [architecture notes](docs/architecture.md) describe design choices and [the roadmap](ROADMAP.md) lists remaining work.
 
 ## Delivered
 
@@ -122,7 +131,7 @@ See [README](README.md) for Linux dependencies, environment selection, commands,
 - Multi-folder Explorer with a native chooser, session and expansion restore, recent projects, lazy tree, file and folder operations, drag and drop, guarded Trash and a terminal in the chosen folder. Quick Open and workspace search include notebook sources. File tabs edit UTF-8 text and highlight Python.
 - Keyboard navigation and two-step workspace shortcuts. A rounded Settings popup groups appearance, editor, workspace, terminal, Neural Lens and keymap controls. Apply establishes the point to which Cancel reverts.
 - Rounded cells, inset panels, a searchable settings dialog, Carbon (default), Ayu Dark, Tokyo Night, One Dark Pro, Nord, 19 editable syntax colors and four bundled JetBrains Mono faces.
-- Native Alacritty terminal sessions, configurable shell executable, tabs, split panes, panel resizing, zoom, selection, scrollback, search, copy and paste. See the [terminal shortcuts](README.md#integrated-terminal).
+- Native Alacritty terminal sessions, configurable shell executable, tabs, split panes, panel resizing, zoom, selection, scrollback, search, copy and paste. See the [terminal shortcuts](GUIDE.md#integrated-terminal).
 
 - Native Rust and GPUI Kit shell, multiple tabs, local file navigation, section outline, command palette, keyboard modes, draggable cell headers, resize handles, Zen, TOML configuration, session paths and collapse state.
 - Notebook v4 JSON preservation, stable cell keys, atomic replacement, debounced autosave, recovery copies, external change checks, undo of structural edits, range selection, split, merge, copy, paste, conversion, search, replace, folding, script export and stripped copies.
@@ -231,6 +240,61 @@ Tested on Arch Linux with the Ryzen 5 5500U, Rust 1.100.1, GPUI 0.3.0 via gpui-k
 | Notebook editing | Native mouse and keyboard checks covered click to type, double-click to edit Markdown, preview, save and reopen, Shift+Enter, new cells and cancelling command search. Sixteen temporary notebook copies round-tripped with matching JSON. Four were opened for typing and undo checks without running their cells. All 29 distinct formulas in the local sample rendered. A fresh process displayed cached gradients with the Python bridge disabled. |
 | Visual review | X11 captures showed real syntax colours, native Markdown, matrix and fraction rendering, dependency rows, sampled previews, gradient heatmap and inline Matplotlib output |
 | Packaging | Desktop entry validated, user-prefix staging tested. The Linux bundle launched a sample notebook with a separately provisioned runtime. The previous Arch build opened the MLP example. Both new packages were checked against the committed MLP sample. The archive executable matched the release build byte for byte. makepkg succeeded with AXON_PREBUILT=1 using the project release binary. The independent Arch-flag rebuild was interrupted to reuse the completed release build |
+
+## Local performance check · 2026-12-29
+
+Optimized Linux build on a Ryzen 5 5500U, 12 logical CPUs, 14.9 GiB RAM, on battery. These are medians of three starts per notebook in temporary profiles with warm caches. Idle samples span seconds 3–7.7. Memory uses decimal MB. RSS counts all resident pages of the native process. Tree PSS apportions shared pages across processes and includes AXON and its helpers. CPU is measured against one logical core. First frame is GPUI's callback, not compositor presentation.
+
+| Notebook | First frame | AXON RSS | Tree PSS | Tree CPU |
+| --- | ---: | ---: | ---: | ---: |
+| One two-line code cell | 383 ms | 151.5 | 373.8 | 0.23% |
+| 1,200 two-line code cells | 480 ms | 156.0 | 382.1 | 0.00% |
+| Plots example with saved outputs | 417 ms | 164.9 | 254.3 | 0.46% |
+
+- No notebook kernel ran on open. The one-cell PSS breakdown was approximately 85 MB native, 172 MB Harper, 106 MB Pyrefly and 11 MB Python tooling. A separate fresh start with Harper disabled measured 201.3 MB total. The plots example opens in Markdown preview without a Harper process. Idle CPU varied, reaching 6.05% in one plots run.
+- Scrolling 60 logical pixels for 120 callbacks ended at item 64 with 48 resident editors in all three runs. Rates were 38.6, 40.3 and 32.5 callbacks/s, below the 60 target. Peak sampled tree PSS was 390.4 MB. The Pyrefly wrapper logged a broken pipe on each rapid scroll-test exit. No compositor FPS, GPU allocation, cold-cache or extended leak test was performed.
+
+- With the plots example left open for 30 seconds, tree PSS stayed around 253 MB and CPU averaged 0.07% of one core over the final 15 seconds.
+- A separate optimized UI test on X11 with Harper passed all 14 stages. The process tree measured 503 MB after evaluating 42, 831 MB after a small PyTorch trace and 870 MB after plotting. The sampled peak of 896 MB included 384 MB for the kernel and 129 MB for native AXON. A first attempt under the default display with the test binary outside the Harper search path stopped at a missing cell bound after stage 4 in the test harness. The cause remains unconfirmed.
+
+### Earlier experiment with both language tools deferred
+
+In this experiment, opening or scrolling a code notebook left Harper and Pyrefly dormant. The following measurements predate automatic Pyrefly startup. Pyrefly starts on Python edit mode or explicit requests. Harper filters plain Python before launching. Each helper has a two-minute idle timeout. A closed output pipe now lets the Python wrapper run its cleanup. The timeout and restart cycle still needs a timed soak test.
+
+While scrolling, AXON keeps up to 48 highlighted previews of short, untouched code cells. Selected, edited, wrapped and large cells keep full editors. Previews expire after 100 ms without movement. The minimap skips unsampled rows before building their miniature content.
+
+The native scroll test exercised pixel and line wheel events, preview creation and editor restoration, caret navigation and wrapped resize. It detected no Python tooling request while browsing. The writing test verified real Harper suggestions. The editing test initially missed the footer after undo, so the harness now brings the third row into view before clicking. The rerun covered typing, completion, shape hints, hover and Markdown preview. The full suite passed 98 Python tests and 62 Rust tests, plus the opt-in real Harper server test.
+
+Final optimized Linux build using `scripts/profile.py`, one warm idle sample per notebook, no kernel or helper processes, decimal MB. Compared with the earlier medians above, total proportional memory fell about 75%. Native RSS increased slightly.
+
+| Code cells | First callback | Native RSS | Tree PSS | Native idle CPU |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 379 ms | 155.8 MB | 90.9 MB | 0.7% |
+| 1,200 | 465 ms | 160.6 MB | 95.7 MB | 0.5% |
+
+The final display reported 144 Hz. Rerunning the original binary in this session gave a median 44.2 scroll callbacks/s over three runs. The new build reached 59.6, 57.8 and 56.2 callbacks/s, a median improvement of 31%. Each run advanced 120 times by 60 logical pixels to item 64 with 8 resident editors instead of 48. No broken pipes were logged. The window lacked keyboard focus in all three final trials. Median intervals were 18.0–18.5 ms and p95 intervals 25.5–28.5 ms. Intermediate builds varied from 59.6 to 64.7 callbacks/s across batches. Sustained 60 FPS remains open. These numbers measure callbacks, not compositor presentation, and exclude long wrapped cells and large outputs.
+
+### Automatic Pyrefly startup and parameter hints
+
+AXON now starts Pyrefly in the background when a window opens and keeps it available throughout the session. Harper retains its on-demand startup and two-minute idle timeout. Opening a notebook does not start the kernel.
+
+Python calls show the signature selected by Pyrefly and highlight the active argument. Ctrl+Shift+Space reopens the popup and Escape dismisses it. Tests include calls across cells, keyword arguments, nested and multiline calls, Unicode, comments and `torch.nn.Linear(32, )`. The popup shows one overload at a time. Static analysis may miss dynamic callables. Signature requests skip cells over 512 KiB.
+
+The Linux release build passed. The suite passed 62 Rust tests and 99 Python tests. The separate real Harper test passed too. The native editing test verified popup layout, typing a comma, cursor movement, dismissal, reopening, completion, shape inference and hover. The scroll test verified Pyrefly startup during notebook browsing with Harper dormant. The final receiver formatting change also passed all 10 Python tooling tests and the native edit test.
+
+With Pyrefly restored, `scripts/profile.py` observed Python and Pyrefly on both idle starts, with no Harper process. One cell measured 142.1 MB tree PSS and 154.1 MB native RSS. The 1,200-cell notebook measured 139.2 MB tree PSS and 159.2 MB native RSS. These are single warm samples. The three 120-callback scroll runs reached 42.0, 57.0 and 65.6 callbacks/s, with 8 resident editors at item 64. The median was 57.0 callbacks/s. Sustained 60 FPS remains unverified.
+
+### Scroll stability with Pyrefly active
+
+AXON compiles the Python preview highlighter in the background and reuses its query across cells, replacing the previous syntax tree contents. A timeout discards the parser before the next cell. One timer tracks the end of a scroll gesture and GPUI draws minimap marks in a single layer. Pyrefly startup, analysis, hover, completion and signature help are unchanged.
+
+The Linux release build, Clippy and all 63 Rust tests passed. Native scroll and edit checks covered wheel offsets, wrapped resize, editor restoration, caret navigation, completion, parameter hints, shapes and hover. The scroll check compared reused and fresh highlighting for multiline Python, Unicode, incomplete code and empty cells.
+
+Run `.venv/bin/python scripts/profile.py` after `scripts/build.sh`. The original test starts immediately and advances the list directly. The added test waits one second for layout, then dispatches GPUI wheel events at the viewport center. Each event moves 60 logical pixels. Both tests report the slowest interval, percentiles and count over 16.67 ms. They measure GPUI callbacks rather than compositor presentation.
+
+On a 144 Hz Linux desktop with 1,200 two-line code cells, the final direct test reached item 64 at a median 100.4 callbacks/s. All three slowest intervals occurred at startup (88–91 ms). Three 600-event wheel runs reached item 324 with eight resident editors. The median rate was 114.1 callbacks/s. The p95 intervals were 13.94, 10.25 and 14.29 ms. 24 of 1,800 intervals exceeded 16.67 ms, with a worst interval of 29.37 ms. The window reported no keyboard focus in these three wheel runs. Idle samples confirmed Python and Pyrefly running with 186.0 MB tree PSS for one cell and 193.6 MB for 1,200 cells. Sampled native CPU was 0.0% on both starts.
+
+The original build retested at a median 55.3 callbacks/s on the same direct test. The optimized build also completed one uninterrupted 1,800-event wheel run in 15.421 s to item 972, with p95 13.72 ms, p99 14.27 ms and worst 15.70 ms. All 1,800 intervals met the 60 Hz budget in that run. Across all four final wheel runs 3,576 of 3,600 met budget. Desktop load and focus varied. Displayed FPS, large outputs and sustained scrolling through wrapped cells remain unverified.
 
 ## Release measurements
 

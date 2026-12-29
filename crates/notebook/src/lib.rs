@@ -359,10 +359,12 @@ mod tests {
         book.cells[0].set(&edit);
         let bytes = book.encode(false)?;
         create_new(&dir.join(&edit), &bytes)?;
+        interrupt_at(&dir.join("work.ipynb"), "snapshot");
         if let Err(e) = atomic(&dir.join("work.ipynb"), &bytes, Some(&old)) {
             assert!(e.to_string().contains("File changed on disk"));
             std::process::exit(78);
         }
+        interrupt_at(&dir.join("work.ipynb"), "committed");
         fs::remove_file(dir.join(edit))?;
         Ok(())
     }
@@ -376,12 +378,26 @@ mod tests {
         fs::write(dir.join("original"), &old)?;
         let source =
             |p: &Path| -> Result<String> { Ok(Book::parse(&fs::read(p)?)?.cells[0].source()) };
-        for (phase, expected) in [("prepared", ""), ("replaced", "replaced")] {
+        for (phase, expected) in [
+            ("snapshot", ""),
+            ("prepared", ""),
+            ("replaced", "replaced"),
+            ("committed", "committed"),
+        ] {
             fs::write(&path, &old)?;
             let status = writer(dir, phase).env("AXON_TEST_CRASH", phase).status()?;
             assert_eq!(status.code(), Some(77));
             assert_eq!(source(&path)?, expected);
-            assert_eq!(source(&dir.join(phase))?, phase);
+            let recovery = dir.join(phase);
+            assert_eq!(source(&recovery)?, phase);
+            if phase == "replaced" {
+                // Model a filesystem replay that loses the unsynced rename.
+                // The separately committed recovery must still restore this edit.
+                fs::write(&path, &old)?;
+                atomic(&path, &fs::read(&recovery)?, Some(&old))?;
+                assert_eq!(source(&path)?, phase);
+                assert_eq!(source(&recovery)?, phase);
+            }
         }
         fs::write(&path, &old)?;
         let mut a = writer(dir, "left").spawn()?;

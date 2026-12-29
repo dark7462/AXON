@@ -2,7 +2,7 @@
 
 A checked task describes a delivered path. Remaining work under each phase includes acceptance checks that have not been demonstrated.
 
-**First priority** is preventing silent overwrites during simultaneous saves. [The local probe](PROGRESS.md#local-progress-check--2026-12-25) reproduced the race with two writers.
+**Beta release gates** are clean-machine installation, sustained recovery testing and a green Windows packaging and picker run. See [the latest checks](PROGRESS.md#beta-preparation--2026-12-29).
 
 ## 0–1 · Native foundation
 
@@ -47,11 +47,13 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 - [x] Add native Markdown, equations, a minimap, Tree-sitter, Ruff and notebook-wide Jedi requests.
 - [x] Fix the notebook footer buttons and verify insertion and focus with native pointer events.
 - [x] Connect Pyrefly to the caret menu and hover popover, with cross-cell type inference and PyTorch and NumPy tensor shapes.
-- [ ] Coordinate concurrent saves across AXON instances. Add a regression test where two different edits start from the same version. Only one save may succeed and the other edit must remain recoverable.
-- [ ] Exercise simulated power loss. Add recovery diffing and file reload.
+- [x] Coordinate saves across AXON instances. Race two edits from the same version and retain the conflicting edit in recovery.
+- [x] Compare recovery sources and reload files. Exercise process exits around snapshot, replacement and commit and model loss of the unsynced rename.
+- [ ] Validate storage durability with a power-cut test on a disposable VM and run an extended editing and recovery soak.
 - [ ] Handle multiple headings in a single cell, recursive directory expansion, optimized rich tables, widgets, broad SVG and more math syntax.
 - [x] Show Pyrefly shape inlays and shape diagnostics alongside Harper findings in Python files and notebook cells.
-- [ ] Add broader Pyrefly diagnostics, signature help, auto-import edits, multi-cursor workflows, search include/exclude patterns and full syntax-coloured minimap tokens.
+- [x] Start Pyrefly on window open and show Python call signatures with active parameter highlighting in the editor.
+- [ ] Add broader Pyrefly diagnostics, auto-import edits, multi-cursor workflows, search include/exclude patterns and full syntax-coloured minimap tokens.
 
 ## Classical ML
 
@@ -66,6 +68,7 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 - [x] Add Carbon's compact Code / Lens workspace, dark neutral panels and warm Python syntax. Keep saved preferences and Ayu outlines.
 - [x] Use one Lens panel. Detect scikit-learn imports and qualified references in code cells before execution, default to Network otherwise and follow edits and kernel resets.
 - [x] Check numerical stability and peak sampled tanh saturation. Exclude untouched parameters from previous cells in the gradient chart.
+- [x] Remove Visualize from the notebook toolbar while keeping the panel actions and Ctrl+Shift+V.
 - [x] Keep Visualize on Architecture through recording, comparisons and partial failures. Show empty capture guidance and preserve explicit Tensor inspection.
 - [x] Render the recorded forward graph with parallel branches, joins, residual edges, reused layers and output ports. Support pan, zoom, Fit and frame-by-frame forward and backward animation.
 - [x] Inspect recorded activations, direct parameters and gradients. Check multi-output and in-place view gradients against plain PyTorch.
@@ -100,6 +103,9 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 
 - [x] Test 1,200-cell files, measure first frame and idle resource use separately, bound queues and snapshots and evict untouched editors.
 - [x] Build and exercise a native release, ship examples, local installer, Linux archive tooling, desktop files, an Arch packaging recipe and CI definition.
-- [ ] Verify a clean checkout includes the new Rust modules, Python helpers, icon data, licenses and ML notebook. Rebuild the Linux and Arch packages with clean tracked examples and verify Harper, Pyrefly and all eight examples in each installation.
-- [ ] Reach 60 FPS throughout a long scroll, measure cold-cache startup, add soak tests, profile foreground data work and reduce large-output memory use.
+- [x] Rebuild both Linux packages with clean tracked lessons. Check eight examples, Harper, Pyrefly, real kernels and application startup with isolated profiles using `scripts/check-linux-release.sh`.
+- [ ] Repeat on a clean Arch desktop with ordinary online dependency resolution and package-manager ownership checks.
+- [x] Defer Harper during notebook browsing and keep Pyrefly warm, handle closed Pyrefly output pipes and measure scroll callback intervals. See [local performance](PROGRESS.md#local-performance-check--2026-12-29).
+- [x] Reuse Python highlighting during scroll and profile native wheel events with Pyrefly running. Track slow intervals separately from average callback rate.
+- [ ] Verify sustained 60 FPS with compositor timings on long, wrapped and output-heavy notebooks, measure cold-cache startup, add soak tests, profile foreground data work and reduce large-output memory use.
 - [ ] Verify clean machines, the hosted pipeline, long-running sessions, multiple displays, keyboard layouts, accessibility and safe packaging upgrades.

@@ -140,6 +140,7 @@ pub const COMMANDS: &[&str] = &[
     "Diagnostics",
     "Complete",
     "Show type",
+    "Parameter hints",
     "Documentation",
     "Definition",
     "Toggle comment",
@@ -716,6 +717,7 @@ impl Axon {
             "ctrl-w" => "Close tab",
             "ctrl-," => "Settings",
             "ctrl-space" => "Complete",
+            "ctrl-shift-space" => "Parameter hints",
             "f12" => "Definition",
             "shift-f1" => "Documentation",
 
@@ -818,6 +820,18 @@ impl Axon {
             }
         }
         t.editors.insert(key.clone(), e.clone());
+        if code {
+            // Cursor movement does not emit a source Change event.
+            let mut cursor = e.read(cx).cursor();
+            cx.observe(&e, move |s, editor, cx| {
+                let next = editor.read(cx).cursor();
+                if cursor != next && s.tab().id == id {
+                    cursor = next;
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         cx.subscribe(&e, move |s, editor, event: &InputEvent, cx| {
             let Some(index) = s.tabs.iter().position(|t| t.id == id) else {
                 return;
@@ -1617,6 +1631,10 @@ impl Axon {
                         .map(|c| c.source().lines().count())
                         .sum::<usize>()
                 )
+            }
+            "Parameter hints" => {
+                self.signature = Default::default();
+                self.action("Edit", w, cx);
             }
             "Complete" | "Show type" => {
                 if self

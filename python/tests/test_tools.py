@@ -232,3 +232,76 @@ def test_linear_error_omits_unknown_dimensions(tmp_path):
     assert "128" in result["diagnostics"][0]["message"]
     assert all("tuple" not in h["label"] for h in result["hints"])
     assert any(h["label"] == "[3, 4]" for h in result["hints"])
+
+
+def test_pyrefly_closed_reader():
+    with subprocess.Popen(
+        [sys.executable, "-I", "-u", str(root / "python/pyrefly_server.py")],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as proc:
+        assert proc.stdout and proc.stdin and proc.stderr
+        proc.stdout.close()
+        proc.stdin.write("{}\n")
+        proc.stdin.close()
+        assert proc.wait(timeout=20) == 0, proc.stderr.read()
+        assert "Traceback" not in proc.stderr.read()
+
+
+def test_signature_help(tmp_path):
+    def request(line):
+        before, after = line.split("|")
+        return json.dumps(
+            {
+                "action": "Signature",
+                "root": str(tmp_path),
+                "python": sys.executable,
+                "cells": [
+                    "def scale(x: int, factor: int = 2) -> int: return x * factor",
+                    before + after,
+                ],
+                "line": before.count("\n"),
+                "col": len(before.split("\n")[-1]),
+            }
+        )
+
+    lines = [
+        "scale(|",
+        "scale(1,|)",
+        "scale(\n  1,\n  |)",
+        "scale(factor=2, x=|)",
+        'scale("🙂", |)',
+        "scale(scale(1, 2), |)",
+        "scale(1, 2)|",
+        "# scale(|",
+        '"scale(|"',
+        "scale(1, len(|))",
+        "import torch\ntorch.nn.Linear(32, |)",
+    ]
+    data = "\n".join(map(request, lines)) + "\n"
+    output = subprocess.check_output(
+        [sys.executable, "-I", str(root / "python/pyrefly_server.py")],
+        input=data,
+        text=True,
+        timeout=30,
+    )
+    hints = [json.loads(line)["signature"] for line in output.splitlines()]
+
+    def active(hint):
+        return hint["label"].encode()[hint["start"] : hint["end"]].decode()
+
+    assert "-> int" in hints[0]["label"]
+    assert [active(h) for h in hints[:6]] == [
+        "x: int",
+        "factor: int = 2",
+        "factor: int = 2",
+        "x: int",
+        "factor: int = 2",
+        "factor: int = 2",
+    ]
+    assert hints[6:9] == [None] * 3
+    assert active(hints[9]).startswith("obj:")
+    assert hints[10]["label"].startswith("Linear(in_features:")
+    assert active(hints[10]).startswith("out_features:")

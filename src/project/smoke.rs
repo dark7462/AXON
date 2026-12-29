@@ -293,8 +293,16 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
             editor.selected_range().start,
             editor.value().match_indices("torch").nth(1).unwrap().0
         );
-        key("ctrl-tab", w, cx);
-        key("ctrl-tab", w, cx);
+        // A startup scratch tab may still be present. Check each transition.
+        let count = view.read(cx).tabs.len();
+        for _ in 0..count {
+            let next = (view.read(cx).active + 1) % count;
+            key("ctrl-tab", w, cx);
+            assert_eq!(view.read(cx).active, next);
+            if view.read(cx).tab().title() == "bigram.ipynb" {
+                break;
+            }
+        }
         assert_eq!(view.read(cx).tab().title(), "bigram.ipynb");
         w.on_next_frame(|_, _| eprintln!("PROJECT TREE"));
     })
@@ -306,7 +314,24 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
         w.on_next_frame(|_, _| eprintln!("PROJECT SETTINGS"));
     })
     .unwrap();
-    cx.background_executor().timer(wait(600)).await;
+    // A slow first settings frame can outlast a fixed delay on software rendering.
+    for _ in 0..100 {
+        if cx
+            .update(|_, cx| {
+                view.read(cx)
+                    .prefs
+                    .as_ref()
+                    .unwrap()
+                    .scroll
+                    .bounds_for_item(1)
+                    .is_some()
+            })
+            .unwrap()
+        {
+            break;
+        }
+        cx.background_executor().timer(wait(100)).await;
+    }
     cx.update(|w, cx| {
         if titlebar::enabled(w) {
             let side = view.read(cx).side;

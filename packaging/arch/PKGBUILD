@@ -1,7 +1,7 @@
 # Local packaging recipe. Run makepkg in packaging/arch inside a checkout.
 pkgname=axon
 pkgver=0.1.0
-pkgrel=8
+pkgrel=9
 pkgdesc='Native deep learning notebook IDE'
 arch=('x86_64')
 license=('MIT' 'OFL-1.1' 'Apache-2.0')

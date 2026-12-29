@@ -68,6 +68,7 @@ struct Axon {
     tabs: Vec<Tab>,
     active: usize,
     rendered_tab: usize,
+    motion: ui::ScrollMotion,
     next_id: usize,
     dir: PathBuf,
     project: project::Project,
@@ -91,6 +92,7 @@ struct Axon {
     envs: environments::Manager,
     rss: String,
     pyrefly: language::Pyrefly,
+    signature: language::SignatureHelp,
     shape_target: Option<(Entity<EditorState>, u64, String)>,
     harper: harper::Harper,
     issues: Vec<V>,
@@ -131,6 +133,7 @@ impl Axon {
             tabs: vec![],
             active: 0,
             rendered_tab: 0,
+            motion: Default::default(),
             next_id: 1,
             project: project::Project::new(&dir, &session, true, cx),
             dir,
@@ -155,6 +158,7 @@ impl Axon {
             envs: Default::default(),
             rss: String::new(),
             pyrefly: Default::default(),
+            signature: Default::default(),
             shape_target: None,
             harper: Default::default(),
             issues: vec![],
@@ -179,6 +183,7 @@ impl Axon {
         if let Some(path) = this.tab().path.clone() {
             this.project.selected = path;
         }
+        this.start_pyrefly(cx);
         this.refresh_project(true, cx);
         this.refresh_branch(cx);
         let weak = cx.weak_entity();
@@ -635,28 +640,61 @@ impl Axon {
 fn read_book(path: &Path) -> anyhow::Result<(Book, Vec<u8>)> {
     project::files::read_document(path)
 }
-fn scroll_test(view: Entity<Axon>, w: &mut Window, frame: usize, start: Instant) {
+fn scroll_test(
+    view: Entity<Axon>,
+    w: &mut Window,
+    mut ticks: Vec<Instant>,
+    total: usize,
+    wheel: bool,
+) {
     w.on_next_frame(move |w, cx| {
-        if frame == 120 {
+        let frame = ticks.len();
+        ticks.push(Instant::now());
+        if frame == total {
             eprintln!(
-                "120 scroll callbacks in {:.3}s, end item {}, resident editors {}",
-                start.elapsed().as_secs_f32(),
+                "{total} scroll callbacks in {:.3}s, end item {}, resident editors {}",
+                (ticks[frame] - ticks[0]).as_secs_f64(),
                 view.read(cx).tab().list.logical_scroll_top().item_ix,
                 view.read(cx).tab().editors.len()
             );
+            let mut intervals: Vec<_> = ticks.windows(2).map(|t| t[1] - t[0]).collect();
+            let worst = intervals.iter().enumerate().max_by_key(|(_, t)| *t).unwrap().0;
+            intervals.sort_unstable();
+            eprintln!(
+                "Scroll intervals p50 {:?}, p95 {:?}, refresh {:?}, active {}, power {:?}, GPU {:?}, scale {}",
+                intervals[frame.div_ceil(2) - 1],
+                intervals[(frame * 95).div_ceil(100) - 1],
+                w.refresh_interval(cx),
+                w.is_window_active(),
+                cx.power_mode(),
+                w.gpu_specs().map(|s| s.device_name),
+                w.scale_factor(),
+            );
+            let late = intervals.iter()
+                .filter(|t| **t > Duration::from_secs_f64(1.0 / 60.0))
+                .count();
+            eprintln!("Scroll intervals p99 {:?}, worst {:?} at interval {worst}, over 16.67 ms {late}/{total}", intervals[(frame * 99).div_ceil(100)-1], intervals[frame-1]);
             cx.quit();
             return;
         }
-        view.update(cx, |s, cx| {
-            s.tab().list.scroll_by(px(60.));
-            cx.notify()
-        });
-        scroll_test(
-            view,
-            w,
-            frame + 1,
-            if frame == 0 { Instant::now() } else { start },
-        );
+        if wheel {
+            use gpui_kit::InputEvent as _;
+            let position = view.read(cx).tab().list.viewport_bounds().center();
+            if frame == 0 {
+                w.dispatch_event(MouseMoveEvent { position, ..Default::default() }.to_platform_input(), cx);
+            }
+            w.dispatch_event(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.), px(-60.))),
+                ..Default::default()
+            }.to_platform_input(), cx);
+        } else {
+            view.update(cx, |s, cx| {
+                s.tab().list.scroll_by(px(60.));
+                cx.notify()
+            });
+        }
+        scroll_test(view, w, ticks, total, wheel);
     });
 }
 fn main() {
@@ -710,6 +748,9 @@ fn main() {
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
             let opts = WindowOptions {
                 app_id: Some("axon".into()),
+                // Wheel scrolling can target a visible window without keyboard
+                // focus. Keep the default power-saving and thermal limits.
+                inactive_frame_interval: None,
                 #[cfg(target_os = "linux")]
                 icon: ui::window_icon(),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -743,7 +784,25 @@ fn main() {
                 cx.activate(true);
                 let view = cx.new(|cx| Axon::new(dir, paths, settings, session, w, cx));
                 if std::env::var_os("AXON_PROFILE_SCROLL").is_some() {
-                    scroll_test(view.clone(), w, 0, Instant::now())
+                    let total = std::env::var("AXON_SCROLL_FRAMES")
+                        .ok()
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .unwrap_or(120)
+                        .clamp(1, 1800);
+                    let window_view = view.clone();
+                    let ticks = Vec::with_capacity(total + 1);
+                    if std::env::var("AXON_PROFILE_SCROLL").as_deref() == Ok("wheel") {
+                        // Input needs a laid-out viewport. Report the cold direct-scroll
+                        // benchmark separately so first-frame work stays visible.
+                        w.spawn(cx, async move |cx| {
+                            cx.background_executor().timer(Duration::from_secs(1)).await;
+                            let _ =
+                                cx.update(|w, _| scroll_test(window_view, w, ticks, total, true));
+                        })
+                        .detach();
+                    } else {
+                        scroll_test(window_view, w, ticks, total, false);
+                    }
                 }
                 #[cfg(feature = "ui-smoke")]
                 if std::env::var_os("AXON_LIVE_TEST").is_some() {

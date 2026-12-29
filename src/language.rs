@@ -94,12 +94,16 @@ impl Axon {
     }
 }
 
-// One lazy, serialized Pyrefly worker per window. Keep the parser warm across
+// One persistent, serialized Pyrefly worker per window. Keep the parser warm across
 // cells and skip requests canceled while an earlier import was being indexed.
 type Items = Vec<lsp_types::CompletionItem>;
 #[derive(serde::Deserialize)]
 #[serde(untagged)]
 enum Answer {
+    Ready {
+        #[serde(rename = "ready")]
+        _ready: bool,
+    },
     Suggestions {
         items: Items,
     },
@@ -112,6 +116,9 @@ enum Answer {
     },
     Error {
         info: String,
+    },
+    Signature {
+        signature: Option<Signature>,
     },
 }
 type Request = (Snapshot, async_channel::Sender<anyhow::Result<Answer>>);
@@ -129,7 +136,11 @@ impl Snapshot {
     fn capture(s: &Axon, index: usize, pos: lsp_types::Position, action: &'static str) -> Self {
         let t = s.tab();
         Self {
-            cells: t.book.cells[..=index].to_vec(),
+            cells: if action == "Warm" {
+                Vec::new()
+            } else {
+                t.book.cells[..=index].to_vec()
+            },
             action,
             directory: t
                 .path
@@ -164,6 +175,11 @@ impl Snapshot {
 pub struct Pyrefly(std::sync::OnceLock<mpsc::Sender<Request>>);
 
 impl Pyrefly {
+    #[cfg(feature = "ui-smoke")]
+    pub fn requested(&self) -> bool {
+        self.0.get().is_some()
+    }
+
     fn request(&self, input: Snapshot) -> async_channel::Receiver<anyhow::Result<Answer>> {
         let queue = self.0.get_or_init(|| {
             let (tx, rx) = mpsc::channel::<Request>();
@@ -335,12 +351,9 @@ impl component::input::InlayHintProvider for PythonProvider {
                 if t.id != tab || text.len() > 512 * 1024 {
                     return None;
                 }
-                let i = t
-                    .book
-                    .cells
-                    .iter()
-                    .position(|c| c.key == key && c.kind() == "code")?;
-                if t.book.cells[i].source() != text {
+                let i = t.current;
+                let cell = t.book.cells.get(i)?;
+                if cell.key != key || cell.kind() != "code" || cell.source() != text {
                     return None;
                 }
                 Some((
@@ -375,6 +388,24 @@ impl component::input::InlayHintProvider for PythonProvider {
 }
 
 impl Axon {
+    pub fn start_pyrefly(&self, cx: &mut Context<Self>) {
+        let snapshot = Snapshot::capture(self, 0, Default::default(), "Warm");
+        let reply = self.pyrefly.request(snapshot);
+        cx.spawn(async move |weak, cx| {
+            let error = match reply.recv().await {
+                Ok(Ok(Answer::Ready { .. })) => return,
+                Ok(Ok(Answer::Error { info })) => info,
+                Ok(Err(error)) => error.to_string(),
+                _ => "Language server failed to start".to_owned(),
+            };
+            let _ = weak.update(cx, |s, cx| {
+                s.message = format!("Pyrefly: {error}");
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     // A preceding cell or the interpreter can change without an edit here.
     pub fn refresh_shapes(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         use component::input::{EditorMode, InputModeKind};
@@ -458,6 +489,177 @@ impl Axon {
                 editor.focus_handle(cx).is_focused(w)
                     && editor.read(cx).completion_menu_state().open
             })
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct Signature {
+    pub label: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Default)]
+pub(crate) struct SignatureHelp {
+    target: Option<(EntityId, u64, usize, String)>,
+    task: Option<Task<()>>,
+    pub visible: Option<Signature>,
+}
+
+impl SignatureHelp {
+    pub fn dismiss(&mut self) -> bool {
+        if self.visible.take().is_none() {
+            return false;
+        }
+        self.task = None;
+        true
+    }
+}
+
+impl Axon {
+    pub fn parameter_hints(&mut self, w: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = self.tab();
+        let editor = t
+            .book
+            .cells
+            .get(t.current)
+            .filter(|cell| cell.kind() == "code")
+            .and_then(|cell| t.editors.get(&cell.key))
+            .filter(|e| {
+                e.focus_handle(cx).is_focused(w)
+                    && self.dialog.is_none()
+                    && self.prefs.is_none()
+                    && !self.envs.open
+                    && !t.live.open
+                    && self.viewer.is_none()
+                    && e.read(cx).selected_range().is_empty()
+                    && e.read(cx).text().len() <= 512 * 1024
+            })
+            .cloned();
+        let Some(editor) = editor else {
+            self.signature = Default::default();
+            return None;
+        };
+        let state = editor.read(cx);
+        let offset = state.cursor();
+        let target = (editor.entity_id(), t.rev, offset, t.python.clone());
+        if self.signature.target.as_ref() != Some(&target) {
+            let index = t.current;
+            let pos = state.cursor_position();
+            let text = state.text().clone();
+            // Keep the current hint stable while typing an argument. Drop it
+            // immediately at call boundaries, jumps and editor switches.
+            let continuing = self.signature.visible.is_some()
+                && self.signature.target.as_ref().is_some_and(|old| {
+                    old.0 == target.0
+                        && old.3 == target.3
+                        && old.2 + 1 == offset
+                        && !matches!(text.byte(offset - 1), b'(' | b')' | b'\n')
+                });
+            self.signature = SignatureHelp {
+                visible: if continuing {
+                    self.signature.visible.take()
+                } else {
+                    None
+                },
+                target: Some(target.clone()),
+                ..Default::default()
+            };
+            if offset > 0 {
+                self.signature.task = Some(cx.spawn(async move |weak, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(65))
+                        .await;
+                    if !continuing && !text.slice(..offset).chars().any(|c| c == '(') {
+                        return;
+                    }
+                    let Ok(Some(reply)) = weak.read_with(cx, |s, _| {
+                        let t = s.tab();
+                        (s.signature.target.as_ref() == Some(&target)
+                            && t.current == index
+                            && t.rev == target.1
+                            && t.book
+                                .cells
+                                .get(index)
+                                .and_then(|c| t.editors.get(&c.key))
+                                .is_some_and(|e| e.entity_id() == target.0))
+                        .then(|| {
+                            s.pyrefly
+                                .request(Snapshot::capture(s, index, pos, "Signature"))
+                        })
+                    }) else {
+                        return;
+                    };
+                    let next = match reply.recv().await {
+                        Ok(Ok(Answer::Signature { signature })) => signature,
+                        _ => None,
+                    };
+                    let _ = weak.update(cx, |s, cx| {
+                        if s.signature.target.as_ref() == Some(&target)
+                            && (next.is_some() || s.signature.visible.is_some())
+                        {
+                            s.signature.visible = next;
+                            cx.notify();
+                        }
+                    });
+                }));
+            }
+        }
+        let hint = self.signature.visible.as_ref()?;
+        let caret = state.prepaint_caret_geometry()?.cursor_bounds();
+        let t = self.tab();
+        if !t.is_text() && !t.list.viewport_bounds().contains(&caret.center()) {
+            return None;
+        }
+        let p = theme::palette();
+        let mut label = StyledText::new(hint.label.clone());
+        if hint.start < hint.end && hint.label.get(hint.start..hint.end).is_some() {
+            label = label.with_highlights([(
+                hint.start..hint.end,
+                HighlightStyle {
+                    color: Some(rgb(p.cyan).into()),
+                    background_color: Some(rgb(p.selected).into()),
+                    font_weight: Some(FontWeight::BOLD),
+                    ..Default::default()
+                },
+            )]);
+        }
+        let popup = div();
+        #[cfg(feature = "ui-smoke")]
+        let popup = popup.on_children_prepainted(|bounds, _, _| {
+            if let Some(bounds) = bounds.first() {
+                assert!(bounds.size.width > px(0.) && bounds.size.height > px(0.));
+                eprintln!("PARAMETER POPUP {bounds:?}");
+            }
+        });
+        let popup = popup
+            .id("python-parameters")
+            .rounded_md()
+            .shadow_md()
+            .bg(rgb(p.raised))
+            .border_1()
+            .border_color(rgb(p.border))
+            .px_3()
+            .py_2()
+            .text_color(rgb(p.text))
+            .text_size(px(13.))
+            .font_family(self.settings.font_family.clone())
+            .line_height(relative(1.45))
+            .max_w(px(640.).min(w.viewport_size().width - px(24.)))
+            .max_h(px(180.))
+            .overflow_y_scroll()
+            .child(label);
+        Some(
+            deferred(
+                anchored()
+                    .position(point(caret.left(), caret.top() - px(7.)))
+                    .anchor(Anchor::BottomLeft)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(popup),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
     }
 }
 

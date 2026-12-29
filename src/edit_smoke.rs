@@ -45,6 +45,27 @@ async fn key(k: &'static str, cx: &mut AsyncWindowContext) {
         .timer(Duration::from_millis(155))
         .await;
 }
+async fn wait_parameter(view: &Entity<Axon>, name: &str, cx: &mut AsyncWindowContext) {
+    for _ in 0..80 {
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+        if cx
+            .update(|_, cx| {
+                let s = view.read(cx);
+                s.signature
+                    .visible
+                    .as_ref()
+                    .is_some_and(|hint| hint.label[hint.start..hint.end].starts_with(name))
+            })
+            .unwrap()
+        {
+            return;
+        }
+    }
+    panic!("No active parameter {name}");
+}
+
 async fn wait_menu(view: &Entity<Axon>, label: &str, cx: &mut AsyncWindowContext) {
     for _ in 0..100 {
         cx.background_executor()
@@ -200,8 +221,28 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
     );
     // Both footer buttons must work even when another row has focus.
     for (kind, dx) in [("markdown", 39.), ("code", -56.)] {
+        // Undo can leave the viewport anchored on a different cell. Bring the
+        // footer into view without changing the selection or keyboard focus.
+        cx.update(|_, cx| {
+            view.update(cx, |s, cx| {
+                let t = s.tab();
+                assert_eq!(t.book.cells.len(), 3);
+                t.list.scroll_to(ListOffset {
+                    item_ix: 2,
+                    offset_in_item: px(0.),
+                });
+                cx.notify();
+            })
+        })
+        .unwrap();
+        cx.background_executor().timer(delay(350)).await;
         cx.update(|w, cx| {
-            let bounds = view.read(cx).tab().list.bounds_for_item(2).unwrap();
+            let bounds = view
+                .read(cx)
+                .tab()
+                .list
+                .bounds_for_item(2)
+                .expect("third cell footer was not laid out");
             click_at(
                 point(bounds.center().x + px(dx), bounds.bottom() - px(33.)),
                 1,
@@ -258,6 +299,39 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
         assert!(t.tx.is_none());
     })
     .unwrap();
+    cx.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            s.editor(w, cx).unwrap().update(cx, |e, cx| {
+                e.replace_all(
+                    "def scale(x: int, factor: int = 2): return x * factor\nscale()",
+                    w,
+                    cx,
+                );
+            });
+        })
+    })
+    .unwrap();
+    key("ctrl-end", cx).await;
+    key("left", cx).await;
+    wait_parameter(&view, "x:", cx).await;
+    key("1", cx).await;
+    key(",", cx).await;
+    wait_parameter(&view, "factor:", cx).await;
+    key("escape", cx).await;
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(s.tab().editing && s.signature.visible.is_none());
+    })
+    .unwrap();
+    key("ctrl-shift-space", cx).await;
+    wait_parameter(&view, "factor:", cx).await;
+    key("left", cx).await;
+    key("left", cx).await;
+    wait_parameter(&view, "x:", cx).await;
+    key("ctrl-end", cx).await;
+    cx.update(|_, cx| assert!(view.read(cx).signature.visible.is_none()))
+        .unwrap();
+    eprintln!("EDIT PARAMETERS");
     cx.update(|w, cx| {
         view.update(cx, |s, cx| {
             let editor = s.editor(w, cx).unwrap();
