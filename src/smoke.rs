@@ -535,6 +535,11 @@ async fn pick_preflight_variables(view: &Entity<Axon>, cx: &mut AsyncWindowConte
             .await;
         let index = cx
             .update(|w, cx| {
+                // A delayed macOS display callback can leave the previous
+                // slot's menu in the shared scroll handle. Lay out the current
+                // frame before reading either set of hit targets.
+                #[cfg(target_os = "macos")]
+                w.draw(cx).clear(cx);
                 let s = view.read(cx);
                 let picker = s.dialog.as_ref().unwrap().preflight.as_ref().unwrap();
                 let center = picker.rows.bounds_for_item(slot).unwrap().center();
@@ -567,6 +572,8 @@ async fn pick_preflight_variables(view: &Entity<Axon>, cx: &mut AsyncWindowConte
                 .await;
         }
         cx.update(|w, cx| {
+            #[cfg(target_os = "macos")]
+            w.draw(cx).clear(cx);
             if slot == 3 {
                 let d = view.read(cx).dialog.as_ref().unwrap();
                 assert_eq!(d.field.read(cx).value().as_ref(), "tru");
