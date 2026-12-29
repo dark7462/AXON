@@ -1,5 +1,13 @@
 use std::path::PathBuf;
 
+gpui_kit::actions!(axon, [Quit]);
+
+pub fn install_menu(cx: &mut gpui_kit::App) {
+    use gpui_kit::{KeyBinding, Menu, MenuItem};
+    cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+    cx.set_menus([Menu::new("AXON").items([MenuItem::action("Quit AXON", Quit)])]);
+}
+
 /// Resolve helpers relative to the running app, even after Finder moves it.
 pub fn contents() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;

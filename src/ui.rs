@@ -2078,6 +2078,14 @@ impl Render for Axon {
                     s.dock.end_resize()
                 }),
             );
+        #[cfg(target_os = "macos")]
+        {
+            root = root.on_action(cx.listener(|s, _: &crate::macos::Quit, w, cx| {
+                if s.should_close(w, cx) {
+                    w.remove_window();
+                }
+            }));
+        }
         let integrated = titlebar::enabled(w);
         if integrated {
             let blocked = self.dialog.is_some()

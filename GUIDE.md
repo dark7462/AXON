@@ -39,6 +39,7 @@ The development DMG contains an ad-hoc signed app. Apple has not notarized it. G
 1. Open `AXON-macos-arm64.dmg` and drag **AXON.app** to **Applications**.
 2. Double-click **Setup AXON.command** on the mounted image. Wait for **AXON is ready** before ejecting. Setup needs internet access. The app includes uv and Harper, so installing the image requires neither Rust nor Homebrew.
 3. Open **AXON.app**. Use **⌘O** for a file or **⌘K**, then **⌘O** for a folder. Review the notebook before pressing **⌘Return** to run a cell. Use **⌘S** to save and **⌘⇧P** for commands. [Run history](#local-run-history) saves executed source locally by default.
+4. Use **⌘Q** to quit. AXON checks for unsaved changes and running terminal sessions, just as it does when you close the window.
 
 Setup installs CPython 3.13 and a private Jupyter bridge with PyTorch and Pyrefly under `~/Library/Application Support/AXON/runtime-313`. To repeat setup after an update, run `/Applications/AXON.app/Contents/Resources/setup-runtime.sh`. Moving the app leaves the runtime and your notebooks in place. If you install elsewhere, adjust that path.
 

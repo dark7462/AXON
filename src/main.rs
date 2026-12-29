@@ -116,6 +116,41 @@ impl Axon {
     fn current(&mut self) -> &mut Tab {
         &mut self.tabs[self.active]
     }
+    fn should_close(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.prefs.is_some() {
+            self.dialog = None;
+            self.finish_settings("OK", w, cx);
+            if self.prefs.is_some() {
+                return false;
+            }
+        }
+        if let Some(i) = self.tabs.iter().position(|t| t.dirty || t.saving) {
+            self.active = i;
+            self.prompt(
+                "Close window",
+                vec!["Save", "Discard unsaved changes and exit"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+                "",
+                w,
+                cx,
+            );
+            false
+        } else if self.dock.has_shells() {
+            self.prompt(
+                "Close window",
+                vec!["Cancel".into(), "End terminal sessions and exit".into()],
+                "",
+                w,
+                cx,
+            );
+            false
+        } else {
+            self.persist();
+            true
+        }
+    }
     fn new(
         dir: PathBuf,
         paths: Vec<PathBuf>,
@@ -190,42 +225,8 @@ impl Axon {
         this.refresh_branch(cx);
         let weak = cx.weak_entity();
         w.on_window_should_close(cx, move |w, cx| {
-            weak.update(cx, |s, cx| {
-                if s.prefs.is_some() {
-                    s.dialog = None;
-                    s.finish_settings("OK", w, cx);
-                    if s.prefs.is_some() {
-                        return false;
-                    }
-                }
-                if let Some(i) = s.tabs.iter().position(|t| t.dirty || t.saving) {
-                    s.active = i;
-                    s.prompt(
-                        "Close window",
-                        vec!["Save", "Discard unsaved changes and exit"]
-                            .into_iter()
-                            .map(String::from)
-                            .collect(),
-                        "",
-                        w,
-                        cx,
-                    );
-                    false
-                } else if s.dock.has_shells() {
-                    s.prompt(
-                        "Close window",
-                        vec!["Cancel".into(), "End terminal sessions and exit".into()],
-                        "",
-                        w,
-                        cx,
-                    );
-                    false
-                } else {
-                    s.persist();
-                    true
-                }
-            })
-            .unwrap_or(true)
+            weak.update(cx, |s, cx| s.should_close(w, cx))
+                .unwrap_or(true)
         });
         cx.spawn(async move |weak, cx| {
             loop {
@@ -754,6 +755,8 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            #[cfg(target_os = "macos")]
+            macos::install_menu(cx);
             component::Theme::change(component::ThemeMode::Dark, None, cx);
             theme::install(cx);
             if settings.font_family != theme::FONT
