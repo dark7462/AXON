@@ -57,6 +57,7 @@ jobs:
             exit 1
           fi
       - name: Check native Windows file and folder pickers
+        timeout-minutes: 3
         run: ./scripts/smoke-chooser.ps1
       - name: Build and test the portable archive and unsigned Windows installer
         if: ${{ !cancelled() }}

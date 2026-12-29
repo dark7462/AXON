@@ -4,6 +4,8 @@ This local development release runs on the tested Arch Linux desktop. It is suit
 
 ## Beta preparation · 2026-12-29
 
+CI fixes for the environment tests and Windows chooser (#6). On Linux, `scripts/test.sh` passed Clippy, 63 Rust tests (one ignored) and 102 Python tests. The private-bus chooser passed both selections. PowerShell 7.7.1 compiled the helper and simulated Win32 controls passed process, label and selection checks. Native Windows picker and packaging results are pending.
+
 Adapted Pyrefly discovery and timeout recovery from [PR #11](https://github.com/karthik132007/AXON/pull/11). On Linux, 51 tool, Lens and bridge tests passed, including real kernels and plain PyTorch gradient comparisons. Windows path and timeout behavior was simulated. Native Windows verification remains open.
 
 - Removed Visualize beside Pre-flight. Offline `cargo check --locked` and formatting checks passed. Source checks confirmed Pre-flight, Live training and the Visualize shortcut remain. The updated toolbar has not been inspected in a running window.

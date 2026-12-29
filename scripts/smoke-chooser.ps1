@@ -1,22 +1,87 @@
-using namespace System.Windows.Automation
 #Requires -Version 7.3
-# Use only the native dialogs belonging to this smoke process.
 $ErrorActionPreference = 'Stop'
-Add-Type -Namespace AxonSmoke -Name Picker -MemberDefinition @"
-[System.Runtime.InteropServices.DllImport("user32.dll", SetLastError=true)]
-public static extern bool PostMessageW(System.IntPtr hwnd, uint msg, System.IntPtr w, System.IntPtr l);
-[System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)]
-public static extern System.IntPtr SendMessageTimeout(System.IntPtr hwnd, uint msg, System.IntPtr w, string text, uint flags, uint timeout, out System.IntPtr result);
-"@
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
+# Shell UI Automation providers can block inside FindAll or SetValue, outside
+# the polling deadline. Enumerate native handles and bound cross-process sends.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace AxonSmoke {
+    public static class Picker {
+        delegate bool Visit(IntPtr hwnd, IntPtr data);
+        const string User = "user32.dll";
+        [DllImport(User)] static extern bool EnumWindows(Visit callback, IntPtr data);
+        [DllImport(User)] static extern bool EnumChildWindows(IntPtr parent, Visit callback, IntPtr data);
+        [DllImport(User)] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
+        [DllImport(User)] static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport(User)] static extern bool IsWindowEnabled(IntPtr hwnd);
+        [DllImport(User)] static extern int GetDlgCtrlID(IntPtr hwnd);
+        [DllImport(User)] static extern IntPtr GetParent(IntPtr hwnd);
+        [DllImport(User, CharSet=CharSet.Unicode)]
+        static extern int GetClassName(IntPtr hwnd, StringBuilder name, int length);
+        [DllImport(User, CharSet=CharSet.Unicode)]
+        static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr w,
+            [In, Out] StringBuilder text, uint flags, uint timeout, out IntPtr result);
+        [DllImport(User)] static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+
+        static bool Owned(IntPtr hwnd, int pid) {
+            return GetWindowThreadProcessId(hwnd, out int owner) != 0 && owner == pid &&
+                IsWindowVisible(hwnd);
+        }
+
+        static string ClassName(IntPtr hwnd) {
+            var name = new StringBuilder(64);
+            GetClassName(hwnd, name, name.Capacity);
+            return name.ToString();
+        }
+
+        // The filename Edit may be nested inside a ComboBoxEx with ID 1148.
+        static bool NameField(IntPtr hwnd, IntPtr dialog) {
+            for (int depth = 0; depth < 4 && hwnd != IntPtr.Zero && hwnd != dialog; depth++) {
+                int id = GetDlgCtrlID(hwnd);
+                if (id == 1148 || id == 1152) return true;
+                hwnd = GetParent(hwnd);
+            }
+            return false;
+        }
+
+        public static bool Submit(int pid, string label, string path) {
+            IntPtr edit = IntPtr.Zero, button = IntPtr.Zero;
+            EnumWindows((dialog, _) => {
+                if (!Owned(dialog, pid) || ClassName(dialog) != "#32770") return true;
+                edit = button = IntPtr.Zero;
+                EnumChildWindows(dialog, (child, data) => {
+                    if (!Owned(child, pid)) return true;
+                    if (ClassName(child) == "Edit" && IsWindowEnabled(child) && NameField(child, dialog))
+                        edit = child;
+                    if (GetDlgCtrlID(child) == 1 && ClassName(child) == "Button") {
+                        var caption = new StringBuilder(64);
+                        // WM_GETTEXT, SMTO_ABORTIFHUNG
+                        if (SendMessageTimeout(child, 0xD, caption.Capacity, caption, 2, 500, out var count) != IntPtr.Zero &&
+                            caption.ToString().Replace("&", "") == label)
+                            button = child;
+                    }
+                    return true;
+                }, IntPtr.Zero);
+                return edit == IntPtr.Zero || button == IntPtr.Zero;
+            }, IntPtr.Zero);
+            if (!Owned(edit, pid) || !Owned(button, pid)) return false;
+            // WM_SETTEXT and BM_CLICK target only this AXON dialog.
+            if (SendMessageTimeout(edit, 0xC, 0, new StringBuilder(path), 2, 2000, out var result) == IntPtr.Zero ||
+                result == IntPtr.Zero)
+                throw new InvalidOperationException("Could not set " + label + " path");
+            return Owned(button, pid) && IsWindowEnabled(button) && PostMessageW(button, 0xF5, 0, 0);
+        }
+    }
+}
+'@
 cargo build --locked --features ui-smoke
 if ($LASTEXITCODE) { throw 'Smoke build failed' }
 $work = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ("axon-picker-" + [guid]::NewGuid()))
 $dir = New-Item -ItemType Directory -Path "$work/chooser"
 $file = Join-Path $dir.FullName 'README.md'
 Set-Content -LiteralPath $file -Value '# Chooser check'
-$root = [AutomationElement]::RootElement
 $launch = [Diagnostics.ProcessStartInfo]::new((Resolve-Path 'target/debug/axon.exe').Path)
 $launch.UseShellExecute = $false
 $launch.RedirectStandardError = $true
@@ -27,58 +92,27 @@ $launch.Environment['AXON_CHOOSER_DIR'] = $dir.FullName
 $app = [Diagnostics.Process]::Start($launch)
 $errors = $app.StandardError.ReadToEndAsync()
 try {
-    $owned = [PropertyCondition]::new([AutomationElement]::ProcessIdProperty, $app.Id)
-    $dialog = [PropertyCondition]::new([AutomationElement]::ClassNameProperty, '#32770')
-    $query = [AndCondition]::new($owned, $dialog)
     foreach ($target in $dir.FullName, $file) {
+        $label = if ($target -eq $file) { 'Open File' } else { 'Open Folder' }
+        Write-Host "Waiting for $label in AXON process $($app.Id)"
         $timer = [Diagnostics.Stopwatch]::StartNew()
         do {
-            if ($app.HasExited -or $timer.Elapsed.TotalSeconds -gt 10) {throw 'Picker unavailable'}
-            Start-Sleep -Milliseconds 30
-            $win = $root.FindFirst([TreeScope]::Children, $query)
-            if (!$win) {
-                foreach ($parent in $root.FindAll([TreeScope]::Children, $owned)) {
-                    $win = $parent.FindFirst([TreeScope]::Children, $query)
-                    if ($win) { break }
-                }
-            }
-            if ($win) {
-                $controls = $win.FindAll([TreeScope]::Descendants,[Condition]::TrueCondition)
-                $label = if ($target -eq $file) {'Open File'} else {'Open Folder'}
-                $ok = $controls | Where-Object {
-                    $_.Current.AutomationId -eq '1' -and $_.Current.Name -eq $label
-                } | Select-Object -First 1
-                $edit = $controls | Where-Object {
-                    $_.Current.ProcessId -eq $app.Id -and $_.Current.AutomationId -in '1148','1152' -and
-                    $_.Current.ClassName -eq 'Edit' -and $_.Current.IsEnabled -and !$_.Current.IsOffscreen
-                } | Select-Object -First 1
-            }
-        } until ($win -and $ok -and $edit)
-        $value = $null
-        if ($edit.TryGetCurrentPattern([ValuePattern]::Pattern, [ref]$value) -and !$value.Current.IsReadOnly) {
-            $value.SetValue($target)
-        } else {
-            # Some shell dialogs expose a native Edit without UIA ValuePattern.
-            # Send WM_SETTEXT to that control only, with a bounded wait.
-            $handle = $edit.Current.NativeWindowHandle
-            $result = [IntPtr]::Zero
-            if (!$handle -or [AxonSmoke.Picker]::SendMessageTimeout(
-                $handle, 0xC, 0, $target, 2, 2000, [ref]$result) -eq [IntPtr]::Zero -or !$result.ToInt64()) {
-                throw "Could not set the $label path"
-            }
-        }
-        while (!$ok.Current.IsEnabled -and $timer.Elapsed.TotalSeconds -lt 10) {
-            Start-Sleep -Milliseconds 30
-        }
-        # BM_CLICK targets this dialog button without global keystrokes.
-        if (!$ok.Current.IsEnabled -or !$ok.Current.NativeWindowHandle -or
-            ![AxonSmoke.Picker]::PostMessageW($ok.Current.NativeWindowHandle, 0xF5, 0, 0)) {
-            throw 'Could not click the dialog confirmation button'
-        }
-        $win = $ok = $null
+            if ($app.HasExited) { throw "AXON exited before $label" }
+            if ($timer.Elapsed.TotalSeconds -gt 20) { throw "Timed out submitting $label" }
+            Start-Sleep -Milliseconds 100
+        } until ([AxonSmoke.Picker]::Submit($app.Id, $label, $target))
+        Write-Host "Submitted $label"
     }
-    if (!$app.WaitForExit(10000) -or $app.ExitCode -ne 0 -or !$errors.Result.Contains('AXON CHOOSER PASS')) { throw 'Chooser failed' }
+    if (!$app.WaitForExit(15000)) { throw 'AXON did not exit after Open File' }
+    if (!$errors.Wait(5000)) { throw 'Timed out draining AXON stderr' }
+    if ($app.ExitCode -ne 0 -or !$errors.Result.Contains('AXON CHOOSER PASS')) {
+        throw "Chooser failed with exit code $($app.ExitCode)"
+    }
 } finally {
-    if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
-    $errors.Result
+    if (!$app.HasExited) {
+        $app.Kill()
+        if (!$app.WaitForExit(5000)) { Write-Warning 'AXON did not stop' }
+    }
+    if ($errors.Wait(2000)) { $errors.Result }
+    $app.Dispose()
 }

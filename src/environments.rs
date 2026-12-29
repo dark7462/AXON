@@ -664,55 +664,6 @@ impl Axon {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{Book, CellRun, Manager, Path, PathBuf, Switch, Tab, json};
-
-    #[test]
-    fn switching_tracks_the_current_run_and_requires_only_ipykernel() {
-        let root = PathBuf::from("project");
-        let mut manager = Manager {
-            root: root.clone(),
-            selected: "other".into(),
-            info: json!({"packages":{"ipykernel":"7.4.0"}}),
-            ..Default::default()
-        };
-        let mut tab = Tab::new(
-            1,
-            Book::default(),
-            None,
-            None,
-            "original".into(),
-            Default::default(),
-        );
-        assert_eq!(manager.switch_state(&tab, &root), Switch::Ready);
-        tab.tx = Some(async_channel::bounded(1).0);
-        tab.pid = 123;
-        tab.inflight = Some(CellRun {
-            key: tab.book.cells[0].key.clone(),
-            source: String::new(),
-            visualize: false,
-        });
-        assert!(matches!(
-            manager.switch_state(&tab, &root),
-            Switch::Blocked(_)
-        ));
-        tab.inflight = None;
-        assert_eq!(manager.switch_state(&tab, &root), Switch::Confirm);
-        assert!(matches!(
-            manager.switch_state(&tab, Path::new("other")),
-            Switch::Blocked(_)
-        ));
-        manager.selected = tab.python.clone();
-        assert_eq!(manager.switch_state(&tab, &root), Switch::Ready);
-        manager.info = json!({"packages":{}});
-        assert!(matches!(
-            manager.switch_state(&tab, &root),
-            Switch::Blocked(_)
-        ));
-    }
-}
-
 #[cfg(feature = "ui-smoke")]
 pub fn smoke(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
     w.spawn(cx, async move |cx| exercise(view, cx).await)
@@ -876,4 +827,53 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
         })
     })
     .unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Book, CellRun, Manager, Path, PathBuf, Switch, Tab, json};
+
+    #[test]
+    fn switching_tracks_the_current_run_and_requires_only_ipykernel() {
+        let root = PathBuf::from("project");
+        let mut manager = Manager {
+            root: root.clone(),
+            selected: "other".into(),
+            info: json!({"packages":{"ipykernel":"7.4.0"}}),
+            ..Default::default()
+        };
+        let mut tab = Tab::new(
+            1,
+            Book::default(),
+            None,
+            None,
+            "original".into(),
+            Default::default(),
+        );
+        assert_eq!(manager.switch_state(&tab, &root), Switch::Ready);
+        tab.tx = Some(async_channel::bounded(1).0);
+        tab.pid = 123;
+        tab.inflight = Some(CellRun {
+            key: tab.book.cells[0].key.clone(),
+            source: String::new(),
+            visualize: false,
+        });
+        assert!(matches!(
+            manager.switch_state(&tab, &root),
+            Switch::Blocked(_)
+        ));
+        tab.inflight = None;
+        assert_eq!(manager.switch_state(&tab, &root), Switch::Confirm);
+        assert!(matches!(
+            manager.switch_state(&tab, Path::new("other")),
+            Switch::Blocked(_)
+        ));
+        manager.selected = tab.python.clone();
+        assert_eq!(manager.switch_state(&tab, &root), Switch::Ready);
+        manager.info = json!({"packages":{}});
+        assert!(matches!(
+            manager.switch_state(&tab, &root),
+            Switch::Blocked(_)
+        ));
+    }
 }
