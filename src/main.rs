@@ -13,6 +13,8 @@ mod kernel;
 mod language;
 mod lens_source;
 mod live;
+#[cfg(target_os = "macos")]
+mod macos;
 mod math;
 #[cfg(feature = "ui-smoke")]
 mod ml_smoke;
@@ -164,11 +166,11 @@ impl Axon {
             issues: vec![],
         };
         for path in paths {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             let path = match project::files::document_path(path, &this.project.roots) {
                 Ok(path) => path,
                 Err(e) => {
-                    this.message = format!("Cannot expand Windows path • {e}");
+                    this.message = format!("Cannot resolve document path • {e}");
                     continue;
                 }
             };
@@ -244,6 +246,9 @@ impl Axon {
                 let (rss, conflicts) = cx
                     .background_executor()
                     .spawn(async move {
+                        #[cfg(target_os = "macos")]
+                        let rss = macos::resident_kib(pid);
+                        #[cfg(not(target_os = "macos"))]
                         let rss = fs::read_to_string(format!("/proc/{pid}/status"))
                             .ok()
                             .and_then(|s| {
@@ -253,9 +258,8 @@ impl Axon {
                                     .nth(1)?
                                     .parse::<u64>()
                                     .ok()
-                            })
-                            .map(|n| format!("{} MB", n / 1024))
-                            .unwrap_or_default();
+                            });
+                        let rss = rss.map(|n| format!("{} MB", n / 1024)).unwrap_or_default();
                         let conflicts = paths
                             .into_iter()
                             .filter(|(_, p, b, stamp)| {
@@ -328,11 +332,11 @@ impl Axon {
         }
     }
     fn open(&mut self, p: PathBuf, cx: &mut Context<Self>) {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let p = match project::files::document_path(p, &self.project.roots) {
             Ok(path) => path,
             Err(e) => {
-                self.message = format!("Cannot expand Windows path • {e}");
+                self.message = format!("Cannot resolve document path • {e}");
                 cx.notify();
                 return;
             }
@@ -729,7 +733,15 @@ fn main() {
             }
         })
         .or_else(|| session.roots.iter().find(|p| p.is_dir()).cloned())
-        .unwrap_or_else(|| std::env::current_dir().unwrap());
+        .unwrap_or_else(|| {
+            #[cfg(target_os = "macos")]
+            if macos::contents().is_some()
+                && let Some(home) = std::env::home_dir()
+            {
+                return home;
+            }
+            std::env::current_dir().unwrap()
+        });
     let dir = dir.canonicalize().unwrap_or(dir);
     let mut settings = Settings::load();
 
@@ -777,6 +789,8 @@ fn main() {
             .detach();
             gpui_kit::open_window(opts, cx, move |w, cx| {
                 if let Ok(seconds) = std::env::var("AXON_SMOKE_SECONDS") {
+                    #[cfg(all(target_os = "macos", feature = "ui-smoke"))]
+                    smoke::draw_while_occluded(w, cx);
                     w.on_next_frame(move |_, _| {
                         eprintln!("First frame callback {:?}", now.elapsed())
                     });

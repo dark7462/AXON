@@ -38,7 +38,7 @@ pub(crate) fn click_at(position: Point<Pixels>, count: usize, w: &mut Window, cx
 }
 async fn key(k: &'static str, cx: &mut AsyncWindowContext) {
     cx.update(|w, cx| {
-        w.dispatch_keystroke(Keystroke::parse(k).unwrap(), cx);
+        w.dispatch_keystroke(smoke::keystroke(k), cx);
     })
     .unwrap();
     cx.background_executor()

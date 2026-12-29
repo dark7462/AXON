@@ -46,6 +46,11 @@ pub fn bridge_python() -> PathBuf {
     if let Some(path) = std::env::var_os("AXON_PYTHON") {
         return path.into();
     }
+    #[cfg(target_os = "macos")]
+    if crate::macos::contents().is_some() {
+        let home = std::env::home_dir().expect("AXON needs a macOS home directory");
+        return venv_python(&home.join("Library/Application Support/AXON/runtime-313"));
+    }
     let exe = std::env::current_exe().unwrap_or_default();
     if let Some(bin) = exe.parent() {
         if bin.ends_with("target/debug") || bin.ends_with("target/release") {
@@ -112,6 +117,8 @@ pub fn worker(dir: &Path, tx: Sender<V>, rx: Receiver<V>) -> Result<()> {
         .spawn()
         .context(if cfg!(windows) {
             "Run AXON Setup.exe, Setup AXON.cmd or scripts/setup-windows.ps1, or set AXON_PYTHON"
+        } else if cfg!(target_os = "macos") {
+            "Run AXON.app/Contents/Resources/setup-runtime.sh or scripts/setup.sh, or set AXON_PYTHON"
         } else {
             "Run scripts/setup.sh or set AXON_PYTHON"
         })?;
@@ -171,6 +178,35 @@ pub fn launch(dir: PathBuf) -> (Sender<V>, Receiver<V>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_app_uses_the_user_runtime_even_before_setup() {
+        const CHILD: &str = "AXON_BUNDLE_TEST_HOME";
+        if let Some(home) = std::env::var_os(CHILD) {
+            assert_eq!(
+                bridge_python(),
+                Path::new(&home).join("Library/Application Support/AXON/runtime-313/bin/python")
+            );
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("Test App.app/Contents/MacOS");
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("AXON");
+        std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+        let status = Command::new(exe)
+            .args([
+                "--exact",
+                "kernel::tests::mac_app_uses_the_user_runtime_even_before_setup",
+            ])
+            .env(CHILD, tmp.path())
+            .env("HOME", tmp.path())
+            .env_remove("AXON_PYTHON")
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
 
     #[test]
     fn interpreter_paths_match_platform_virtualenv_layout() {
